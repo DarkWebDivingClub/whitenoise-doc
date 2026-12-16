@@ -78,6 +78,7 @@ Before order even matters, D2 can't follow. Once it can (fixes below), two more 
 | 3. Welcome to own seat after each commit | D1 sends a Welcome for epoch N+1 to Alice herself (0002 fix 1) | State copy through the relay; OpenMLS patch; one extra event per commit |
 | 4. `virtual-clients-draft` (upstream OpenMLS) | Siblings derive the commit secrets from a shared hidden group | Unfinished, off in MDK, needs the hidden group to be in sync (`../m2-d1-reading.md` 5.5) |
 | 5. Only one device ever commits | e.g. only D1 commits; D2 asks D1 to do it | Doesn't help: D2 still can't follow D1's commit |
+| 6. Self-send the path secret | D1 puts ps0, encrypted to a seat key on the phone, in the commit's `authenticated_data`; D2 opens it with `mls_hpke_decap`. See [0007-fix-self-path-secret.md](0007-fix-self-path-secret.md) | OpenMLS patch on both sides; Marmot format for the blob |
 
 Fix 1 fits the HD-seed model best: like the init keys in 0001, the secret comes from the phone and the relay tells D2 which
 one. **This is the key open question.**
