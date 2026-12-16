@@ -1,0 +1,1421 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<title>One seat, two devices: scenarios</title>
+<style>
+body{font-family:system-ui,Segoe UI,sans-serif;margin:0;display:flex;color:#222;line-height:1.5}
+nav{position:sticky;top:0;height:100vh;overflow:auto;width:260px;flex:none;background:#f4f5f7;padding:16px;box-sizing:border-box;border-right:1px solid #ddd;font-size:14px}
+nav a{display:block;padding:4px 0;color:#0b5394;text-decoration:none}
+nav a:hover{text-decoration:underline}
+main{padding:24px 40px;max-width:1100px}
+section{border-bottom:3px solid #ccc;padding-bottom:32px;margin-bottom:32px}
+.file{font-family:monospace;color:#888;font-size:12px}
+table{border-collapse:collapse;margin:12px 0;font-size:14px}
+th,td{border:1px solid #ccc;padding:6px 10px;vertical-align:top}
+th{background:#eef}
+code{background:#f3f3f3;padding:1px 4px;border-radius:3px}
+pre.mermaid{background:#fff;border:1px solid #e3e3e3;padding:12px;overflow-x:auto}
+pre.mermaid code{background:none}
+</style></head><body>
+<nav><b>Scenarios</b>
+<a href="#0000-overview">One seat, two devices: overview</a>
+<a href="#0001-alice-logs-in">0001 Alice logs in</a>
+<a href="#0002-alice-creates-a-group">0002 Alice creates a group with Bob</a>
+<a href="#0003-bob-invites-alice">0003 Bob invites Alice</a>
+<a href="#0004-alice-sends-from-d1">0004 Alice sends a message from D1</a>
+<a href="#0005-bob-sends-both-receive">0005 Bob sends, both devices receive</a>
+<a href="#0006-d2-sends">0006 D2 sends (the reverse)</a>
+<a href="#0007-alice-commits">0007 Alice changes the group from D1 (new epoch)</a>
+<a href="#0008-bob-commits">0008 Bob changes the group (new epoch from outside)</a>
+<a href="#0009-both-devices-send-at-once">0009 D1 and D2 send at the same time</a>
+<a href="#0010-d2-offline-comes-back">0010 D2 was offline and comes back</a>
+</nav><main>
+<section id="0000-overview"><div class="file">0000-overview.md</div>
+<h1 id="one-seat-two-devices-overview">One seat, two devices:
+overview</h1>
+<p>Can device 2 rebuild Alice's MLS state just by reading device 1's
+signals, and the other way round? And how do both devices end up with
+the same messages in the same order?</p>
+<p>Rene's earlier work is in <code>whitenoise-doc</code>. Most
+useful:</p>
+<ul>
+<li><code>examples/group-creation-example-hdseed.md</code>: his one-seat
+(shared mode) design, step by step: login, key packages, group creation,
+Welcome, messages. Keys from the phone, including HPKE init keys
+(<code>mls_next_hpke_init_key</code>, <code>mls_hpke_decap</code>).</li>
+<li><code>protocol/mdk-key-flow.md</code>: 6 sequence diagrams of the
+MDK engine (one device each).</li>
+<li><code>key-management/keyvault-mls-design.md</code>: shared mode
+(:109-132), HPKE index rebuilt from the relay (:296-317), sender ratchet
+problem (:502-520).</li>
+</ul>
+<p>None of them has a two-device diagram. That is what these files
+add.</p>
+<p><strong>Marks:</strong> [code] read in source (paths from
+<code>../m2-d1-reading.md</code>). [RFC] RFC 9420. [analysis] follows
+from code or RFC, not tested. [open] not known yet.</p>
+<h2 id="the-cast">The cast</h2>
+<table>
+<thead>
+<tr>
+<th>Who</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>D1</strong>, <strong>D2</strong></td>
+<td>Alice's two devices. Each runs White Noise (MDK + OpenMLS) and its
+own km-bunker</td>
+</tr>
+<tr>
+<td><strong>Phone</strong></td>
+<td>Alice's KeyMaster. Holds the keys, never gives out a private
+key</td>
+</tr>
+<tr>
+<td><strong>Relay</strong></td>
+<td>Nostr relay(s). Stores and forwards. Doesn't order or check
+anything</td>
+</tr>
+<tr>
+<td><strong>Bob</strong></td>
+<td>Another person, a normal one-device user</td>
+</tr>
+</tbody>
+</table>
+<p><strong>One seat</strong> = D1 and D2 are <strong>one leaf</strong>
+in every group: same leaf index, same signature key, same encryption
+key, same epoch secrets. Bob sees only one Alice. Logging a device out =
+cutting it from the phone.</p>
+<h2 id="the-rule-of-the-shared-seat">The rule of the shared seat</h2>
+<p>Every value in Alice's MLS state comes from one of three places:</p>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>Shared by D1 and D2?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>The phone</strong> (signature key, HPKE keys the phone
+derives)</td>
+<td>✅ yes, same phone</td>
+</tr>
+<tr>
+<td><strong>The relay</strong> (everything anyone published)</td>
+<td>✅ yes, if both read the same events</td>
+</tr>
+<tr>
+<td><strong>Local randomness</strong> on one device</td>
+<td>❌ no, the other device can never guess it</td>
+</tr>
+</tbody>
+</table>
+<p>So <strong>one seat works for a step only if that step uses no local
+randomness</strong>, or if the random value reaches the other device
+through the relay or the phone. Each scenario below checks this.</p>
+<p>Today (M1) only the <strong>signature key</strong> is on the phone.
+Init keys, leaf encryption keys, group ids, epoch-0 secrets and path
+secrets are random and local. [code, <code>../m2-d1-reading.md</code>
+5.3]</p>
+<p>Rene's HD design moves the <strong>init keys and Alice's leaf
+keys</strong> to the phone too. Still random and local in his design:
+group id, epoch-0 secrets, path secrets in commits, and the throwaway
+keys of kind-445 events (those don't matter).</p>
+<h2 id="where-alices-mls-state-lives-per-group">Where Alice's MLS state
+lives (per group)</h2>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Created by</th>
+<th>Changes when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Signature key S</td>
+<td>phone, <code>get_mls_pubkey</code></td>
+<td>never (per identity)</td>
+</tr>
+<tr>
+<td>Key package: init key, leaf encryption key</td>
+<td>locally, random (M1)</td>
+<td>each new key package</td>
+</tr>
+<tr>
+<td>Leaf index in the tree</td>
+<td>the group</td>
+<td>Alice is added / removed</td>
+</tr>
+<tr>
+<td>Epoch number + epoch secrets</td>
+<td>the commit that starts the epoch</td>
+<td>every commit</td>
+</tr>
+<tr>
+<td>Secret tree, Alice's sender ratchet (generation)</td>
+<td>the epoch secrets</td>
+<td>every message Alice sends</td>
+</tr>
+<tr>
+<td>Other members' ratchets</td>
+<td>the epoch secrets</td>
+<td>every message received; a used key is deleted</td>
+</tr>
+</tbody>
+</table>
+<h2 id="scenarios">Scenarios</h2>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>File</th>
+<th>Headline</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0001</td>
+<td><code>0001-alice-logs-in.md</code></td>
+<td>Alice logs in on D1, then on D2</td>
+<td>today ⚠️, Rene's HD design ✅</td>
+</tr>
+<tr>
+<td>0002</td>
+<td><code>0002-alice-creates-a-group.md</code></td>
+<td>Alice creates a group with Bob</td>
+<td>❌ in both: D2 never hears of the group</td>
+</tr>
+<tr>
+<td>0003</td>
+<td><code>0003-bob-invites-alice.md</code></td>
+<td>Bob invites Alice</td>
+<td>M1 ❌, HD ✅ both join from the same Welcome</td>
+</tr>
+<tr>
+<td>0004</td>
+<td><code>0004-alice-sends-from-d1.md</code></td>
+<td>Alice sends a message from D1</td>
+<td>HD+F ✅ in order, ⚠️ a gap loses a message on D2</td>
+</tr>
+<tr>
+<td>0005</td>
+<td><code>0005-bob-sends-both-receive.md</code></td>
+<td>Bob sends, both devices receive</td>
+<td>✅ all; needs the ordering rule</td>
+</tr>
+<tr>
+<td>0006</td>
+<td><code>0006-d2-sends.md</code></td>
+<td>D2 sends (the reverse)</td>
+<td>HD+F ✅ if caught up, ❌ message lost if not</td>
+</tr>
+<tr>
+<td>0007</td>
+<td><code>0007-alice-commits.md</code></td>
+<td>Alice commits from D1 (new epoch from her own seat)</td>
+<td>❌ all: D2 stuck. <strong>Key question</strong></td>
+</tr>
+<tr>
+<td>0008</td>
+<td><code>0008-bob-commits.md</code></td>
+<td>Bob commits</td>
+<td>HD ✅ if both were in sync</td>
+</tr>
+<tr>
+<td>0009</td>
+<td><code>0009-both-devices-send-at-once.md</code></td>
+<td>D1 and D2 send at the same time</td>
+<td>❌ all: members end with different histories</td>
+</tr>
+<tr>
+<td>0010</td>
+<td><code>0010-d2-offline-comes-back.md</code></td>
+<td>D2 was offline and comes back</td>
+<td>sum of the others; best end-to-end test</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Variants:</strong> M1 = today's code. HD = Rene's HD design
+(keys from the phone). HD+F = HD + bbeaf6ec
+(<code>allow_own_message_decryption</code>).</p>
+<h2 id="summary">Summary</h2>
+<p><strong>The one-seat model holds for everything that comes from
+someone else</strong> (invites, Bob's messages, Bob's commits): the same
+signal read twice gives the same state. It also holds for the seat's own
+messages, with HD+F, if they arrive without gaps.</p>
+<p><strong>It breaks in three places</strong>, all where the seat itself
+makes fresh randomness or both devices use one counter:</p>
+<table>
+<thead>
+<tr>
+<th>Problem</th>
+<th>Scenarios</th>
+<th>Most promising fix (analysis, untested)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Group created on one device</td>
+<td>0002</td>
+<td>Welcome to the own seat, or group secrets from the phone</td>
+</tr>
+<tr>
+<td>Own commits</td>
+<td>0007</td>
+<td>Path secret derived on the phone from (group, epoch), so D2 computes
+the same path</td>
+</tr>
+<tr>
+<td>Both devices send at once</td>
+<td>0006, 0009</td>
+<td>Split generations (D1 even, D2 odd), plus fetch-before-send</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Ordering rule</strong> (0005, 0010): epoch first, commit at
+the end of its epoch, then inner <code>created_at</code>, then event id.
+Same sender: generation wins. Same input set + same rule = same order on
+both devices, with no talk between them.</p>
+<h2 id="open-design-questions">Open design questions</h2>
+<ol type="1">
+<li>Own commits (0007): is a phone-derived path secret acceptable?</li>
+<li>Group creation (0002): Welcome to own seat, or derive the group from
+the phone?</li>
+<li>Both devices sending (0009): even/odd generations, or a lock / one
+active device?</li>
+</ol>
+</section>
+<section id="0001-alice-logs-in"><div class="file">0001-alice-logs-in.md</div>
+<h1 id="0001-alice-logs-in">0001 Alice logs in</h1>
+<p><strong>Headline:</strong> Alice logs in to White Noise with her
+KeyMaster, first on D1, later on D2.</p>
+<p>Rene's design for this step:
+<code>whitenoise-doc/examples/group-creation-example-hdseed.md</code>
+steps 2-4 (RD below), and
+<code>key-management/keyvault-mls-design.md:109-132</code>, :296-317
+(KMD).</p>
+<h2 id="1-one-device">1. One device</h2>
+<h3 id="1a-today-m1">1a. Today (M1)</h3>
+<pre class="mermaid"><code>sequenceDiagram
+    participant D1
+    participant Phone
+    participant Relay
+    D1-&gt;&gt;Phone: get_mls_pubkey(alice)
+    Phone--&gt;&gt;D1: signature key S (public)
+    D1-&gt;&gt;Phone: sign_account_identity_proof(S)
+    Phone--&gt;&gt;D1: proof &quot;S belongs to alice&quot;
+    D1-&gt;&gt;D1: make init key I0 (random, private part stays on D1)
+    D1-&gt;&gt;Phone: mls_sign(key package {S, I0, proof})
+    Phone--&gt;&gt;D1: signature
+    D1-&gt;&gt;Relay: publish key package KP0 (kind 30443)
+    Note over D1: state: S, private I0. No groups yet</code></pre>
+<h3 id="1b-renes-hd-seed-design-rd-steps-3-4">1b. Rene's HD-seed design
+(RD steps 3-4)</h3>
+<pre class="mermaid"><code>sequenceDiagram
+    participant D1
+    participant Phone
+    participant Relay
+    D1-&gt;&gt;Phone: get_mls_pubkey(null = shared mode)
+    Phone--&gt;&gt;D1: S (path .../SIGN&#39;/0|0&#39;)
+    D1-&gt;&gt;Relay: read Alice&#39;s own key packages (kind 30443)
+    Relay--&gt;&gt;D1: none (new account)
+    D1-&gt;&gt;Phone: mls_next_hpke_init_key(null)
+    Phone--&gt;&gt;D1: I0 public (path .../HPKE&#39;/0|0&#39;)
+    D1-&gt;&gt;Phone: mls_sign(key package {S, I0, proof})
+    D1-&gt;&gt;Relay: publish KP0
+    Note over D1: state: S and I0, public only. Private keys stay on the phone</code></pre>
+<p><strong>MLS state after login:</strong> no group, no epoch. In 1a D1
+holds the private I0. In 1b D1 holds nothing private: opening a Welcome
+sent to I0 is done by the phone (<code>mls_hpke_decap</code>, RD step
+11d). [doc]</p>
+<h2 id="2-two-devices">2. Two devices</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant D1
+    participant D2
+    participant Phone
+    participant Relay
+    Note over D1: logged in, KP0 on the relay
+    D2-&gt;&gt;Phone: get_mls_pubkey(null)
+    Phone--&gt;&gt;D2: the same S
+    D2-&gt;&gt;Relay: read Alice&#39;s own key packages
+    Relay--&gt;&gt;D2: KP0 (public S, I0)
+    alt Today (M1)
+        Note over D2: ❌ private I0 is on D1 only
+        D2-&gt;&gt;D2: make I0&#39; (random)
+        D2-&gt;&gt;Relay: publish KP0&#39; (second package, same S)
+    else Rene&#39;s design
+        Note over D2: I0 is index 0 on the phone, so D2 can use it too
+        D2-&gt;&gt;Phone: mls_next_hpke_init_key(I0)
+        Phone--&gt;&gt;D2: I1 (next index)
+        D2-&gt;&gt;Relay: publish KP1 (no collision with D1)
+    end</code></pre>
+<h3 id="what-d2-can-rebuild-from-signals">What D2 can rebuild from
+signals</h3>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Today</th>
+<th>Rene's design</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Signature key S</td>
+<td>✅</td>
+<td>✅</td>
+<td>phone, same key (log 70)</td>
+</tr>
+<tr>
+<td>Identity proof</td>
+<td>✅</td>
+<td>✅</td>
+<td>deterministic, KMD:419-423</td>
+</tr>
+<tr>
+<td>Private part of I0</td>
+<td>❌ random on D1</td>
+<td>✅</td>
+<td>phone derives it; D2 finds the index by reading KP0 from the relay
+(KMD:296-317)</td>
+</tr>
+<tr>
+<td>Next key package index</td>
+<td>n/a</td>
+<td>✅</td>
+<td>"the relay is the shared coordination point, no device-to-device
+sync channel" (KMD:316-317)</td>
+</tr>
+</tbody>
+</table>
+<p>So <strong>Rene's design already solves login</strong>: D2 reads D1's
+signal (the published key package) and rebuilds the state (the HPKE
+index).</p>
+<h2 id="3-order">3. Order</h2>
+<p>Only one thing to order: the HPKE index. Both devices take "highest
+published index + 1".</p>
+<p>⚠️ If D1 and D2 publish at the same moment, both can pick the same
+next index. Result: two key packages with the same init key. That is
+harmless for decryption (same private key on the phone) but MLS says a
+key package should be used once. [analysis] Not a real problem for
+login; worth one test case.</p>
+<h2 id="4-result">4. Result</h2>
+<table>
+<tbody>
+<tr>
+<td>Today (M1)</td>
+<td>⚠️ same S, but each device has its own random init key: two seats
+before any group exists</td>
+</tr>
+<tr>
+<td>Rene's design</td>
+<td>✅ D2 rebuilds everything from the phone + the relay</td>
+</tr>
+</tbody>
+</table>
+<h2 id="5-what-is-missing-for-renes-design">5. What is missing for
+Rene's design</h2>
+<ul>
+<li><strong>Phone:</strong> <code>mls_next_hpke_init_key</code> and
+<code>mls_hpke_decap</code> (RD's names). The phone has HPKE methods
+(NSH:276-291, :337-378); [open] whether they are these two, under other
+names.</li>
+<li><strong>MDK:</strong> a CryptoProvider that keeps only the public
+init key and calls the phone for decapsulation (RD step 4a,
+<code>KeyMasterCryptoProvider</code>, RD step 3c). Not in our M1 build.
+[open: check if Rene's fork has it]</li>
+</ul>
+<h2 id="6-questions">6. Questions</h2>
+<ul>
+<li>[open] NSH:276-291 / :337-378: same functions as RD's
+<code>mls_next_hpke_init_key</code> / <code>mls_hpke_decap</code>?</li>
+</ul>
+</section>
+<section id="0002-alice-creates-a-group"><div class="file">0002-alice-creates-a-group.md</div>
+<h1 id="0002-alice-creates-a-group-with-bob">0002 Alice creates a group
+with Bob</h1>
+<p><strong>Headline:</strong> Alice, on D1, creates a group "Lunch" and
+adds Bob.</p>
+<p>Rene's design for this step:
+<code>whitenoise-doc/examples/group-creation-example-hdseed.md</code>
+steps 6-11 (RD below), and <code>protocol/mdk-key-flow.md</code> section
+4 (MKF).</p>
+<h2 id="1-one-device">1. One device</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant D1
+    participant Phone
+    participant Relay
+    participant Bob
+    D1-&gt;&gt;D1: new group: random group id G, epoch 0, tree [Alice]
+    Note over D1: epoch-0 secrets random, outer key K0 = exporter(epoch 0). Nothing published (RD 6)
+    D1-&gt;&gt;Relay: fetch Bob&#39;s key package (RD 7)
+    D1-&gt;&gt;D1: commit: Add(Bob) + UpdatePath
+    Note over D1: UpdatePath: random path secrets, Alice&#39;s new leaf key (RD: from the phone, index +1)
+    D1-&gt;&gt;Phone: mls_sign(commit)
+    D1-&gt;&gt;Relay: commit, kind 445, h = G&#39;s transport id, outer encryption with K0 (RD 9)
+    Note over D1: merge after publish: epoch 1, tree [Alice, Bob], Alice&#39;s generation 0
+    D1-&gt;&gt;Relay: Welcome for Bob, gift-wrapped to Bob (kind 1059, RD 10)
+    Relay--&gt;&gt;Bob: Welcome
+    Note over Bob: phone opens it (mls_hpke_decap), epoch 1, same secrets as D1 (RD 11)</code></pre>
+<p><strong>MLS state after this step (D1):</strong> group G, epoch 1,
+tree [Alice, Bob], epoch-1 secrets, outer key K1, Alice's sender ratchet
+at generation 0, Bob's at generation 0. Epoch-0 secrets deleted.</p>
+<p>The commit <strong>is</strong> published (MKF section 4, RD 9), but
+RD 9 says its outer key K0 is one "only Alice has".</p>
+<h2 id="2-two-devices">2. Two devices</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant D1
+    participant D2
+    participant Phone
+    participant Relay
+    participant Bob
+    D1-&gt;&gt;D1: group G, epoch 0, random secrets
+    D1-&gt;&gt;Relay: commit (kind 445, h = G&#39;s id, encrypted with K0)
+    D1-&gt;&gt;Relay: Welcome gift-wrapped to Bob
+    D2-&gt;&gt;Relay: read Alice&#39;s events
+    Note over D2: The Welcome is wrapped to Bob: D2 can&#39;t open it
+    Note over D2: The commit is tagged with G&#39;s id: D2 doesn&#39;t know that id, so it never asks for it
+    Note over D2: Even if it found it: K0 is random on D1, so D2 can&#39;t open it
+    Note over D2: ❌ D2 doesn&#39;t know group G exists</code></pre>
+<h3 id="what-d2-can-rebuild-from-signals">What D2 can rebuild from
+signals</h3>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>D2 gets it?</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>That G exists, its id</td>
+<td>❌</td>
+<td>random on D1 (RD 6); nothing addressed to Alice is published</td>
+</tr>
+<tr>
+<td>Epoch-0 secrets, K0</td>
+<td>❌</td>
+<td>random on D1, never sent</td>
+</tr>
+<tr>
+<td>The commit</td>
+<td>❌</td>
+<td>outer layer needs K0. Inside: it is Alice's own commit, OpenMLS
+refuses it (<code>OwnCommit</code>), and the path secrets are encrypted
+to Bob, not to Alice's own leaf [code + RFC,
+<code>../m2-d1-reading.md</code> 5.3]</td>
+</tr>
+<tr>
+<td>Epoch-1 secrets, tree</td>
+<td>❌</td>
+<td>only in Bob's Welcome, encrypted to <strong>Bob's</strong> init
+key</td>
+</tr>
+<tr>
+<td>Alice's new leaf key</td>
+<td>⚠️</td>
+<td>in Rene's design it comes from the phone, so D2 could get the
+private part. But without the rest it is no use</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Stronger problem than 0001:</strong> creating a group is a
+purely local act. D2 gets <strong>no signal it can read</strong>, so it
+can't even start to rebuild. Rene's HD design moves the
+<strong>long-term keys</strong> to the phone, but the <strong>group
+secrets</strong> (group id, epoch secrets, path secrets) are still
+random on D1.</p>
+<h2 id="3-order">3. Order</h2>
+<p>Nothing to order between D1 and D2, because D2 sees nothing.</p>
+<h2 id="4-result">4. Result</h2>
+<table>
+<tbody>
+<tr>
+<td>Today (M1)</td>
+<td>❌ D2 never hears of the group</td>
+</tr>
+<tr>
+<td>Rene's HD design</td>
+<td>❌ same: it fixes keys, not group secrets</td>
+</tr>
+</tbody>
+</table>
+<h2 id="5-ways-to-fix-for-discussion">5. Ways to fix (for
+discussion)</h2>
+<ol type="1">
+<li><strong>A Welcome to Alice's own seat.</strong> D1 also sends a
+Welcome gift-wrapped to Alice herself, encrypted to one of Alice's
+phone-derived init keys (0001). D2 reads it like any other invite, the
+phone opens it, and D2 gets G, epoch 1 and the tree. [analysis] This is
+"D1 sends its state", but as a normal relay signal, which fits the
+one-seat model.
+<ul>
+<li>[open] OpenMLS makes a Welcome only for members being added. A
+Welcome for a leaf already in the tree (Alice's own) probably needs a
+patch on both sides.</li>
+</ul></li>
+<li><strong>Derive the group secrets from the phone</strong> (group id
+and epoch-0 secrets from a phone path + group number). D2 could compute
+epoch 0 and K0, then find and open the commit. But the commit's path
+secrets are still random and encrypted to Bob only (→ 0007). Would need
+the path secrets from the phone too: deterministic commits. [analysis]
+Bigger change.</li>
+</ol>
+<h2 id="6-questions">6. Questions</h2>
+<ul>
+<li>[open] Which fix for group creation: 1, 2 or another? KMD:128 says
+"any device can rejoin groups", but no document shows how.</li>
+</ul>
+</section>
+<section id="0003-bob-invites-alice"><div class="file">0003-bob-invites-alice.md</div>
+<h1 id="0003-bob-invites-alice">0003 Bob invites Alice</h1>
+<p><strong>Headline:</strong> Bob creates a group (or has one) and adds
+Alice. Alice is logged in on D1 and D2 (0001).</p>
+<p>Rene's design:
+<code>whitenoise-doc/examples/group-creation-example-hdseed.md</code>
+steps 7-11 (RD), seen from Bob's side.</p>
+<p><strong>Variants used from here on:</strong></p>
+<ul>
+<li><strong>M1</strong> = today's code.</li>
+<li><strong>HD</strong> = Rene's HD design: init keys and Alice's leaf
+keys come from the phone (0001).</li>
+<li><strong>HD+F</strong> = HD plus Rene's openmls flag
+<code>allow_own_message_decryption</code> (bbeaf6ec,
+<code>../m2-d1-reading.md</code> 5.2).</li>
+</ul>
+<h2 id="1-one-device">1. One device</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant Bob
+    participant Relay
+    participant D1
+    participant Phone
+    Bob-&gt;&gt;Relay: fetch Alice&#39;s key package
+    Relay--&gt;&gt;Bob: KP0 (init key I0)
+    Bob-&gt;&gt;Relay: commit Add(Alice), kind 445 in the group
+    Bob-&gt;&gt;Relay: Welcome encrypted to I0, gift-wrapped to alice_npub (kind 1059, p = alice)
+    Relay--&gt;&gt;D1: gift wrap
+    D1-&gt;&gt;Phone: nip44_decrypt x2 (gift wrap, then seal)
+    Phone--&gt;&gt;D1: Welcome bytes, e-tag = KP0&#39;s event id
+    D1-&gt;&gt;Phone: mls_hpke_decap(I0, kem_output)
+    Phone--&gt;&gt;D1: DH result
+    D1-&gt;&gt;D1: joiner secret, epoch N secrets, tree, leaf index of Alice
+    Note over D1: state: group G, epoch N, all ratchets at generation 0</code></pre>
+<h2 id="2-two-devices">2. Two devices</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant Bob
+    participant Relay
+    participant D1
+    participant D2
+    participant Phone
+    Bob-&gt;&gt;Relay: Welcome, gift-wrapped to alice_npub
+    Relay--&gt;&gt;D1: gift wrap
+    Relay--&gt;&gt;D2: the same gift wrap (both read Alice&#39;s inbox)
+    D1-&gt;&gt;Phone: nip44_decrypt, mls_hpke_decap(I0)
+    D2-&gt;&gt;Phone: nip44_decrypt, mls_hpke_decap(I0)
+    alt HD
+        Note over D1,D2: ✅ both get the same joiner secret, so the same epoch N, tree, leaf index
+    else M1
+        Note over D2: ❌ I0&#39;s private key is random on D1. Only D1 joins
+    end</code></pre>
+<h3 id="what-d2-rebuilds">What D2 rebuilds</h3>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>M1</th>
+<th>HD</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The invite itself</td>
+<td>✅</td>
+<td>✅</td>
+<td>gift wrap to alice_npub, the phone unwraps it for either device</td>
+</tr>
+<tr>
+<td>Joiner secret → epoch N secrets</td>
+<td>❌</td>
+<td>✅</td>
+<td><code>mls_hpke_decap</code> on the phone, same init key</td>
+</tr>
+<tr>
+<td>Tree, Alice's leaf index</td>
+<td>❌</td>
+<td>✅</td>
+<td>in the Welcome</td>
+</tr>
+<tr>
+<td>Private key of Alice's <strong>leaf</strong> (needed in 0008)</td>
+<td>❌</td>
+<td>⚠️</td>
+<td>RD covers the init key, but not clearly the leaf encryption key
+inside the key package [open]</td>
+</tr>
+</tbody>
+</table>
+<p><strong>This is the first scenario where one seat clearly
+works</strong> (in HD): the same signal, read twice, gives the same
+state. It is not a copy of D1's state: both devices compute it from
+Bob's message.</p>
+<h2 id="3-order">3. Order</h2>
+<ul>
+<li>Both devices start at the same point: epoch N, every sender at
+generation 0. Nothing to order yet.</li>
+<li>[open] OpenMLS looks for the matching key package <strong>in local
+storage</strong> (<code>mdk-key-flow.md</code> section 5). D2 never made
+KP0, so it must first rebuild KP0's record from the relay (RD: "client
+passes pubkey from relay"). The e-tag in the rumor says which key
+package was used.</li>
+<li>Key packages are single-use. If D1 deletes KP0 after joining, D2
+must still be able to use it. In HD nothing private is deleted (the
+phone keeps the key), so this is only local bookkeeping.</li>
+</ul>
+<h2 id="4-result">4. Result</h2>
+<table>
+<thead>
+<tr>
+<th>M1</th>
+<th>HD</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>❌ only the device that made the key package joins</td>
+<td>✅ both join, same state, independently</td>
+</tr>
+</tbody>
+</table>
+<h2 id="5-test-cases">5. Test cases</h2>
+<ol type="1">
+<li>D1 and D2 both online, Bob invites: both reach the same epoch, same
+exporter secret (compare hashes).</li>
+<li>D2 offline during the invite, comes online a day later: still joins
+(the gift wrap stays on the inbox relay).</li>
+<li>Bob uses KP1 (published by D2) instead of KP0: D1 still joins.</li>
+</ol>
+</section>
+<section id="0004-alice-sends-from-d1"><div class="file">0004-alice-sends-from-d1.md</div>
+<h1 id="0004-alice-sends-a-message-from-d1">0004 Alice sends a message
+from D1</h1>
+<p><strong>Headline:</strong> Alice types "Hello" on D1 and presses
+enter. What happens on Bob's side, and on D2?</p>
+<p>Rene's design: <code>whitenoise-doc/protocol/mdk-key-flow.md</code>
+section 6, <code>group-creation-example-hdseed.md</code> step 12.</p>
+<h2 id="1-one-device">1. One device</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant D1
+    participant Phone
+    participant Relay
+    participant Bob
+    Note over D1: epoch N, Alice&#39;s own ratchet at generation g
+    D1-&gt;&gt;D1: key + nonce for generation g, encrypt &quot;Hello&quot; (AES-GCM, random reuse guard)
+    D1-&gt;&gt;Phone: mls_sign(message)
+    D1-&gt;&gt;D1: own ratchet moves to g+1, key g deleted
+    D1-&gt;&gt;D1: outer layer: ChaCha20 with epoch N group key, throwaway Nostr key
+    D1-&gt;&gt;Relay: kind 445, h = group id
+    Relay--&gt;&gt;Bob: event
+    Bob-&gt;&gt;Bob: outer decrypt, MLS: sender = Alice&#39;s leaf, generation g
+    Note over Bob: Bob&#39;s copy of Alice&#39;s ratchet moves past g, key g deleted
+    Relay--&gt;&gt;D1: the same event comes back
+    Note over D1: MDK knows its own event id and skips it before MLS (ingest.rs:1248)</code></pre>
+<h2 id="2-two-devices">2. Two devices</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant D1
+    participant D2
+    participant Relay
+    participant Bob
+    Note over D1,D2: both at epoch N, Alice&#39;s ratchet at g
+    D1-&gt;&gt;Relay: &quot;Hello&quot;, Alice&#39;s leaf, generation g
+    Relay--&gt;&gt;Bob: event, decrypts
+    Relay--&gt;&gt;D2: event
+    D2-&gt;&gt;D2: outer decrypt ✅ (same epoch N group key)
+    D2-&gt;&gt;D2: MLS: sender = my own leaf, but I didn&#39;t send this event id
+    alt M1 or HD (upstream OpenMLS)
+        Note over D2: ❌ refused: a message from your own leaf
+    else HD+F (bbeaf6ec)
+        D2-&gt;&gt;D2: key g from its own encryption ratchet, decrypt ✅
+        Note over D2: own ratchet moves to g+1. D2&#39;s next send uses g+1, no clash with D1
+    end</code></pre>
+<h3 id="what-d2-rebuilds">What D2 rebuilds</h3>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>M1/HD</th>
+<th>HD+F</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The message text</td>
+<td>❌</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Alice's generation (so D2 doesn't reuse g)</td>
+<td>❌</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>"This came from my other device"</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+</tbody>
+</table>
+<p>The last row: D2 sees its own leaf <strong>and</strong> an event id
+it didn't make, so it knows another device of the seat sent it. Bob
+can't see it.</p>
+<h2 id="3-order">3. Order</h2>
+<ul>
+<li><strong>Among Alice's own messages the generation is the
+order.</strong> g, g+1, g+2… is a sequence number of the seat that both
+devices and Bob agree on, no matter in which order the relay delivers.
+This is the strongest ordering tool we have.</li>
+<li>⚠️ <strong>Gaps.</strong> If D2 gets g+1 before g, bbeaf6ec moves
+the ratchet to g+2 and <strong>throws away</strong> key g
+(<code>secret_tree.rs:358-361</code>). When g arrives:
+<code>TooDistantInThePast</code>, lost for D2 only. Upstream OpenMLS's
+<code>virtual-clients-draft</code> keeps skipped keys
+(<code>dual_use_ratchet.rs</code>), which fixes this. [code,
+<code>../m2-d1-reading.md</code> 5.3, 5.5]</li>
+<li>D1 could also wait for its own event to come back and handle it like
+D2 does. Then both devices run <strong>exactly the same code</strong>
+for every message. But D1 already used key g, so it must not decrypt it
+again: it should just mark "g confirmed". [analysis]</li>
+</ul>
+<h2 id="4-result">4. Result</h2>
+<table>
+<thead>
+<tr>
+<th>M1</th>
+<th>HD</th>
+<th>HD+F</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>❌ D2 can't read it</td>
+<td>❌ same</td>
+<td>✅ if messages arrive in order, ⚠️ a gap loses a message on D2</td>
+</tr>
+</tbody>
+</table>
+<h2 id="5-test-cases">5. Test cases</h2>
+<ol type="1">
+<li>D1 sends 1 message: D2 shows it, D2's next send uses g+1.</li>
+<li>D1 sends 5, relay delivers 3,1,2,5,4 to D2: count how many D2 can
+read (with bbeaf6ec: expect losses).</li>
+<li>Same with the virtual-clients ratchet: expect none lost.</li>
+<li>D1 sends while D2 is offline, D2 comes back: → 0010.</li>
+</ol>
+</section>
+<section id="0005-bob-sends-both-receive"><div class="file">0005-bob-sends-both-receive.md</div>
+<h1 id="0005-bob-sends-both-devices-receive">0005 Bob sends, both
+devices receive</h1>
+<p><strong>Headline:</strong> Bob writes "Hi Alice". D1 and D2 both get
+it.</p>
+<h2 id="1-one-device">1. One device</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant Bob
+    participant Relay
+    participant D1
+    Note over Bob,D1: epoch N, Bob&#39;s ratchet at generation h
+    Bob-&gt;&gt;Relay: &quot;Hi Alice&quot;, Bob&#39;s leaf, generation h
+    Relay--&gt;&gt;D1: event
+    D1-&gt;&gt;D1: outer decrypt, MLS key for (Bob, h)
+    D1-&gt;&gt;D1: decrypt, check Bob&#39;s signature, delete key h
+    Note over D1: D1&#39;s copy of Bob&#39;s ratchet at h+1</code></pre>
+<h2 id="2-two-devices">2. Two devices</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant Bob
+    participant Relay
+    participant D1
+    participant D2
+    Bob-&gt;&gt;Relay: &quot;Hi Alice&quot;, generation h
+    Relay--&gt;&gt;D1: event
+    Relay--&gt;&gt;D2: event
+    D1-&gt;&gt;D1: decrypt with key (Bob, h), delete it
+    D2-&gt;&gt;D2: decrypt with key (Bob, h), delete it
+    Note over D1,D2: ✅ each device has its own copy of Bob&#39;s ratchet. Deleting on one doesn&#39;t touch the other</code></pre>
+<p><strong>Works in all variants (M1, HD, HD+F)</strong>, as long as
+both devices are in the same epoch with the same secrets (0003). This is
+the normal MLS receive path. Out-of-order delivery is fine: MDK allows
+100 out-of-order messages per sender (<code>wire_format.rs:53</code>).
+[code]</p>
+<h2 id="3-order-the-rule-both-devices-need">3. Order: the rule both
+devices need</h2>
+<p>Each device gets the same <strong>set</strong> of messages but maybe
+in a different <strong>arrival order</strong>. To show the same order,
+both must sort with a rule that uses only what is inside the messages,
+never the arrival time.</p>
+<p>Proposal [analysis]:</p>
+<ol type="1">
+<li><strong>Epoch</strong> first: everything in epoch N comes before the
+commit that ends N, and that before epoch N+1.</li>
+<li>Inside an epoch: the <strong>inner event's
+<code>created_at</code></strong> (set by the sender, inside the
+encryption).</li>
+<li>Tie: the <strong>event id</strong> (lowest first).</li>
+<li>For messages of the <strong>same sender</strong>, the
+<strong>generation</strong> overrides 2 and 3: g always before g+1. (A
+sender's clock can be wrong, but its generation can't.)</li>
+</ol>
+<p>Same input set + same rule = same order on D1 and D2, with no talk
+between them.</p>
+<p>[open] What MDK uses today to order messages in a chat. If it sorts
+by arrival, the two devices can differ.</p>
+<h2 id="4-result">4. Result</h2>
+<p>✅ in all variants. Ordering needs the rule above.</p>
+<h2 id="5-test-cases">5. Test cases</h2>
+<ol type="1">
+<li>Bob sends 10, relay delivers them to D1 and D2 in different orders:
+both show the same list.</li>
+<li>Bob and Carol send at the same second: tie broken by event id, same
+on both devices.</li>
+<li>Bob's clock 5 min behind: his messages still in generation
+order.</li>
+</ol>
+</section>
+<section id="0006-d2-sends"><div class="file">0006-d2-sends.md</div>
+<h1 id="0006-d2-sends-the-reverse">0006 D2 sends (the reverse)</h1>
+<p><strong>Headline:</strong> After 0004, Alice answers from D2. Does D1
+rebuild the state from D2's message?</p>
+<h2 id="1-one-device">1. One device</h2>
+<p>Same as 0004 part 1, with D2 in place of D1.</p>
+<h2 id="2-two-devices">2. Two devices</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant D1
+    participant D2
+    participant Relay
+    participant Bob
+    Note over D1,D2: both at epoch N. D1 sent g (0004), D2 read it, both at g+1
+    D2-&gt;&gt;Relay: &quot;On my way&quot;, Alice&#39;s leaf, generation g+1
+    Relay--&gt;&gt;Bob: event, decrypts
+    Relay--&gt;&gt;D1: event
+    D1-&gt;&gt;D1: own leaf, unknown event id: from the other device
+    alt HD+F
+        D1-&gt;&gt;D1: key g+1 from its own ratchet, decrypt ✅, own ratchet at g+2
+    else M1 or HD
+        Note over D1: ❌ refused, and D1&#39;s ratchet still says g+1
+    end</code></pre>
+<p>It is the exact mirror of 0004. Nothing in MLS makes D1 "first": both
+devices are equal. [analysis]</p>
+<h3 id="the-dangerous-case-d2-wasnt-caught-up">The dangerous case: D2
+wasn't caught up</h3>
+<pre class="mermaid"><code>sequenceDiagram
+    participant D1
+    participant D2
+    participant Relay
+    participant Bob
+    D1-&gt;&gt;Relay: generation g
+    Note over D2: hasn&#39;t read g yet, its ratchet still says g
+    D2-&gt;&gt;Relay: generation g again
+    Relay--&gt;&gt;Bob: second message at g
+    Note over Bob: key g already used and deleted: SecretReuseError, message lost
+    Note over D2: no error, the message looks sent</code></pre>
+<p>So <strong>a device must read all of its seat's messages before it
+sends.</strong> This is the same problem as 0009 (both send at once) and
+0010 (coming back from offline).</p>
+<h2 id="3-order">3. Order</h2>
+<ul>
+<li>Generation order covers it: g (from D1) before g+1 (from D2), same
+on every device.</li>
+<li>Rule for sending [analysis]: before sending in a group, a device
+fetches new events for that group and processes them. This narrows the
+window but can't close it: the relay can be slow, and the other device
+can send in the same second.</li>
+</ul>
+<h2 id="4-result">4. Result</h2>
+<table>
+<thead>
+<tr>
+<th>M1/HD</th>
+<th>HD+F</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>❌</td>
+<td>✅ if D2 is caught up. ❌ message lost for everyone else if it
+isn't</td>
+</tr>
+</tbody>
+</table>
+<h2 id="5-test-cases">5. Test cases</h2>
+<ol type="1">
+<li>Ping-pong: D1 sends, D2 sends, D1 sends: all 3 on both devices and
+on Bob's, generations g, g+1, g+2.</li>
+<li>D2 sends without fetching first, right after D1: show the loss on
+Bob's side.</li>
+<li>D2 fetches first, then sends: no loss.</li>
+</ol>
+</section>
+<section id="0007-alice-commits"><div class="file">0007-alice-commits.md</div>
+<h1 id="0007-alice-changes-the-group-from-d1-new-epoch">0007 Alice
+changes the group from D1 (new epoch)</h1>
+<p><strong>Headline:</strong> Alice, on D1, adds Carol (or removes
+someone, or refreshes her key). This makes a commit: epoch N → N+1.</p>
+<p>Rene's design: <code>group-creation-example-hdseed.md</code> steps
+8-9 ("Every commit includes an UpdatePath", "path secrets encrypted to
+co-path nodes as usual").</p>
+<h2 id="1-one-device">1. One device</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant D1
+    participant Phone
+    participant Relay
+    participant Bob
+    Note over D1: epoch N
+    D1-&gt;&gt;D1: commit: Add(Carol) + UpdatePath
+    Note over D1: UpdatePath: path secrets random on D1, each encrypted to the OTHER side of the tree
+    Note over D1: Alice&#39;s new leaf key: HD = from the phone (next HPKE index), M1 = random
+    D1-&gt;&gt;Phone: mls_sign(commit)
+    D1-&gt;&gt;Relay: commit, kind 445, outer key of epoch N
+    Note over D1: merge after publish: epoch N+1 (publish-before-apply, RD 8c)
+    Relay--&gt;&gt;Bob: commit
+    Bob-&gt;&gt;Bob: decrypt his path secret, compute epoch N+1
+    D1-&gt;&gt;Relay: Welcome for Carol</code></pre>
+<h2 id="2-two-devices">2. Two devices</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant D1
+    participant D2
+    participant Relay
+    participant Bob
+    D1-&gt;&gt;Relay: commit N to N+1, from Alice&#39;s leaf
+    Relay--&gt;&gt;Bob: ✅ epoch N+1
+    Relay--&gt;&gt;D2: commit
+    D2-&gt;&gt;D2: outer decrypt ✅ (epoch N key)
+    Note over D2: OpenMLS: commit from my own leaf, refused (OwnCommit, staged_commit.rs:164-169)
+    Note over D2: Even without that check: no path secret was encrypted to Alice&#39;s own leaf
+    Note over D2: ❌ D2 can&#39;t compute epoch N+1. Stuck in epoch N in this group
+    Bob-&gt;&gt;Relay: message in epoch N+1
+    Relay--&gt;&gt;D2: can&#39;t open (needs epoch N+1 key)</code></pre>
+<h3 id="what-d2-rebuilds">What D2 rebuilds</h3>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>M1</th>
+<th>HD</th>
+<th>HD+F</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The proposals (Add Carol), the new tree's public part</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅ (in the commit)</td>
+</tr>
+<tr>
+<td>Alice's new leaf private key</td>
+<td>❌</td>
+<td>✅ phone</td>
+<td>✅ phone</td>
+</tr>
+<tr>
+<td>Path secrets → commit secret → epoch N+1</td>
+<td>❌</td>
+<td>❌</td>
+<td>❌ random on D1, encrypted to others</td>
+</tr>
+</tbody>
+</table>
+<p><strong>bbeaf6ec doesn't help:</strong> it covers application
+messages, not commits. [code, <code>../m2-d1-reading.md</code> 5.3]</p>
+<p>This is the <strong>hardest scenario</strong>, and it happens often:
+every invite, removal and key refresh from either device.</p>
+<h2 id="3-order">3. Order</h2>
+<p>Before order even matters, D2 can't follow. Once it can (fixes
+below), two more rules are needed:</p>
+<ul>
+<li><strong>Competing commits.</strong> D1 and Bob (or D1 and D2) can
+both commit on epoch N. Only one may win, and every device must pick the
+same one. Marmot's rule, from memory: earliest <code>created_at</code>,
+tie → lowest event id [open: check MDK]. The loser re-does its change on
+N+1.</li>
+<li><strong>Messages around a commit.</strong> Messages of epoch N that
+arrive after the commit must still be readable: OpenMLS keeps a few past
+epochs (<code>max_past_epochs</code>) [open: MDK's value].</li>
+</ul>
+<h2 id="4-result">4. Result</h2>
+<p>❌ in all variants. <strong>D2 is stuck after any commit from its own
+seat.</strong></p>
+<h2 id="5-ways-to-fix-for-discussion">5. Ways to fix (for
+discussion)</h2>
+<table>
+<thead>
+<tr>
+<th>Fix</th>
+<th>Idea</th>
+<th>Problem</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. Path secret from the phone</td>
+<td>D1 asks the phone for the first path secret, derived from (group,
+epoch). D2 asks for the same one and computes the whole path itself</td>
+<td>MLS wants it random. Security then depends on the phone path, not on
+fresh randomness. Phone needs a new function. Works for every kind of
+commit [analysis]</td>
+</tr>
+<tr>
+<td>2. Commits without a path</td>
+<td>An Add-only commit may skip the UpdatePath, then the commit secret
+is zero and D2 can compute N+1 from the commit alone (needs the
+OwnCommit check removed)</td>
+<td>RFC 9420 requires a path for Remove and Update. So only for invites.
+RD says "every commit includes an UpdatePath" [RFC 12.4, check]</td>
+</tr>
+<tr>
+<td>3. Welcome to own seat after each commit</td>
+<td>D1 sends a Welcome for epoch N+1 to Alice herself (0002 fix 1)</td>
+<td>State copy through the relay; OpenMLS patch; one extra event per
+commit</td>
+</tr>
+<tr>
+<td>4. <code>virtual-clients-draft</code> (upstream OpenMLS)</td>
+<td>Siblings derive the commit secrets from a shared hidden group</td>
+<td>Unfinished, off in MDK, needs the hidden group to be in sync
+(<code>../m2-d1-reading.md</code> 5.5)</td>
+</tr>
+<tr>
+<td>5. Only one device ever commits</td>
+<td>e.g. only D1 commits; D2 asks D1 to do it</td>
+<td>Doesn't help: D2 still can't follow D1's commit</td>
+</tr>
+</tbody>
+</table>
+<p>Fix 1 fits Rene's model best: like the init keys in 0001, the secret
+comes from the phone and the relay tells D2 which one. <strong>This is
+the key open question.</strong></p>
+<h2 id="6-test-cases">6. Test cases</h2>
+<ol type="1">
+<li>D1 adds Carol: Bob and Carol reach N+1; D2 does not (shows the
+problem).</li>
+<li>With fix 1: D2 reaches N+1, same exporter secret as D1 (compare
+hashes).</li>
+<li>D1 and Bob commit on N at the same time: all devices pick the same
+winner.</li>
+</ol>
+</section>
+<section id="0008-bob-commits"><div class="file">0008-bob-commits.md</div>
+<h1 id="0008-bob-changes-the-group-new-epoch-from-outside">0008 Bob
+changes the group (new epoch from outside)</h1>
+<p><strong>Headline:</strong> Bob adds Carol, or refreshes his key.
+Epoch N → N+1. Alice is on D1 and D2.</p>
+<h2 id="1-one-device">1. One device</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant Bob
+    participant Relay
+    participant D1
+    Bob-&gt;&gt;Relay: commit with UpdatePath
+    Note over Bob: one path secret is encrypted to a key on Alice&#39;s side of the tree
+    Relay--&gt;&gt;D1: commit
+    D1-&gt;&gt;D1: decrypt that path secret with the key it holds (leaf key or a parent node key)
+    D1-&gt;&gt;D1: derive the rest, epoch N+1
+    Note over D1: new ratchets, all generations back to 0</code></pre>
+<h2 id="2-two-devices">2. Two devices</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant Bob
+    participant Relay
+    participant D1
+    participant D2
+    participant Phone
+    Bob-&gt;&gt;Relay: commit N to N+1
+    Relay--&gt;&gt;D1: commit
+    Relay--&gt;&gt;D2: commit
+    alt path secret encrypted to Alice&#39;s leaf key
+        D1-&gt;&gt;Phone: decrypt with Alice&#39;s leaf key (HD)
+        D2-&gt;&gt;Phone: same
+    else encrypted to a parent node key
+        Note over D1,D2: both have that node key, from earlier commits, if both were in sync
+    end
+    Note over D1,D2: ✅ both compute the same epoch N+1</code></pre>
+<h3 id="what-d2-rebuilds">What D2 rebuilds</h3>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>M1</th>
+<th>HD</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Path secret for Alice's side</td>
+<td>⚠️ only if it holds the right private key</td>
+<td>✅ if the leaf key is on the phone, or the parent keys are in
+sync</td>
+</tr>
+<tr>
+<td>Epoch N+1 secrets</td>
+<td>same as above</td>
+<td>✅</td>
+</tr>
+</tbody>
+</table>
+<p>This is like 0005: <strong>a commit from someone else is just a
+message both devices read.</strong> It works as long as both devices
+were in the same state at epoch N, which depends on 0003 and 0007.</p>
+<p>[open] In M1, Alice's leaf key in the tree is the one from the key
+package (0003) or from her last own commit (0007). Both are random on
+one device, so in M1 this fails too.</p>
+<h2 id="3-order">3. Order</h2>
+<ul>
+<li><strong>The commit splits the stream.</strong> All of epoch N's
+messages are read with epoch N keys, all later ones with N+1. If D2 gets
+Bob's commit first and an epoch-N message later, it needs the old
+epoch's keys (<code>max_past_epochs</code>).</li>
+<li><strong>Competing commits:</strong> if Bob and Carol both commit on
+N, both devices must choose the same winner (rule in 0007). Otherwise D1
+and D2 end up in different epochs N+1 and split for good.</li>
+</ul>
+<h2 id="4-result">4. Result</h2>
+<table>
+<thead>
+<tr>
+<th>M1</th>
+<th>HD</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>⚠️ fails if Alice's key is random on one device</td>
+<td>✅ if both devices were in sync at epoch N</td>
+</tr>
+</tbody>
+</table>
+<h2 id="5-test-cases">5. Test cases</h2>
+<ol type="1">
+<li>Bob commits: D1 and D2 reach N+1 with the same exporter secret.</li>
+<li>Bob and Carol commit on N within a second: D1 and D2 pick the same
+winner.</li>
+<li>Bob sends a message in epoch N, then commits, relay delivers the
+commit first: message still readable on both.</li>
+</ol>
+</section>
+<section id="0009-both-devices-send-at-once"><div class="file">0009-both-devices-send-at-once.md</div>
+<h1 id="0009-d1-and-d2-send-at-the-same-time">0009 D1 and D2 send at the
+same time</h1>
+<p><strong>Headline:</strong> Alice types on D1 and, a second later, on
+D2, before either has seen the other's message.</p>
+<p>Rene's own doc names this:
+<code>key-management/keyvault-mls-design.md:502-520</code> ("Shared Mode
+Sender Ratchet Coordination").</p>
+<h2 id="1-one-device">1. One device</h2>
+<p>Can't happen: one device takes generations one after the other.</p>
+<h2 id="2-two-devices">2. Two devices</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant D1
+    participant D2
+    participant Relay
+    participant Bob
+    participant Carol
+    Note over D1,D2: both at generation g
+    D1-&gt;&gt;Relay: &quot;A&quot;, generation g
+    D2-&gt;&gt;Relay: &quot;B&quot;, generation g
+    Relay--&gt;&gt;Bob: &quot;A&quot; first
+    Relay--&gt;&gt;Carol: &quot;B&quot; first
+    Note over Bob: reads &quot;A&quot;, deletes key g. &quot;B&quot; fails: SecretReuseError
+    Note over Carol: reads &quot;B&quot;, deletes key g. &quot;A&quot; fails
+    Note over Bob,Carol: ❌ Bob and Carol have DIFFERENT histories
+    Relay--&gt;&gt;D1: &quot;B&quot;
+    Note over D1: own ratchet already past g: &quot;B&quot; fails
+    Relay--&gt;&gt;D2: &quot;A&quot;
+    Note over D2: same, &quot;A&quot; fails</code></pre>
+<p><strong>Worse than losing a message:</strong> each member can lose a
+different one, so the group no longer agrees on what was said, and
+nobody gets an error. Both messages also use the same key g (with
+different random reuse guards, so the nonces almost certainly differ).
+[RFC 9420 6.3.2, <code>../m2-d1-reading.md</code> 5.3]</p>
+<h2 id="3-order">3. Order</h2>
+<p>There is no order to fix: the two messages <strong>share one
+position</strong> (generation g). The fix has to stop the clash, not
+sort it.</p>
+<h2 id="4-result">4. Result</h2>
+<p>❌ in all variants, including HD+F.</p>
+<h2 id="5-ways-to-fix-for-discussion">5. Ways to fix (for
+discussion)</h2>
+<table>
+<thead>
+<tr>
+<th>Fix</th>
+<th>Idea</th>
+<th>Problem</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. Split the generations</td>
+<td>D1 uses even generations, D2 odd (or n devices: generation mod n).
+Never the same key</td>
+<td>Each device needs a small number (0, 1…), e.g. from the phone.
+Receivers keep the unused keys of the idle device (up to the
+out-of-order window, MDK 100), less forward secrecy. Fits MLS as it is:
+receivers just see gaps [analysis]</td>
+</tr>
+<tr>
+<td>2. Fetch before send</td>
+<td>0006 rule</td>
+<td>Narrows the window, doesn't close it</td>
+</tr>
+<tr>
+<td>3. One active device</td>
+<td>a lock: only the device that last "took" the seat sends</td>
+<td>Needs coordination; what if that device goes offline?</td>
+</tr>
+<tr>
+<td>4. <code>virtual-clients-draft</code></td>
+<td>generation ids, but detection needs a server that compares ids;
+Nostr relays don't</td>
+<td><code>../m2-d1-reading.md</code> 5.5</td>
+</tr>
+<tr>
+<td>5. Device-bound (design a)</td>
+<td>separate leaves</td>
+<td>Not one seat</td>
+</tr>
+</tbody>
+</table>
+<p>Fix 1 is the cheapest and needs no change on Bob's side. [analysis,
+needs a test]</p>
+<h2 id="6-test-cases">6. Test cases</h2>
+<ol type="1">
+<li>D1 and D2 send within 100 ms, 3 receivers: count what each receiver
+has (expect divergence).</li>
+<li>With fix 1 (even/odd): all receivers have both messages.</li>
+<li>With fix 1, D2 silent for 150 messages: do receivers still accept
+D1's? (window of 100 skipped keys)</li>
+</ol>
+</section>
+<section id="0010-d2-offline-comes-back"><div class="file">0010-d2-offline-comes-back.md</div>
+<h1 id="0010-d2-was-offline-and-comes-back">0010 D2 was offline and
+comes back</h1>
+<p><strong>Headline:</strong> D2 was closed for two days. Meanwhile D1
+and Bob chatted and made changes. D2 opens.</p>
+<h2 id="1-one-device">1. One device</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant D1
+    participant Relay
+    Note over D1: offline from epoch N, Bob&#39;s generation h
+    D1-&gt;&gt;Relay: fetch: gift wraps to alice since last seen, kind 445 for each known group since last seen
+    Relay--&gt;&gt;D1: events, in the relay&#39;s order (usually newest first)
+    D1-&gt;&gt;D1: sort: by epoch, commits at the end of each epoch, then the rule from 0005
+    D1-&gt;&gt;D1: process one by one
+    Note over D1: same state as if it had been online</code></pre>
+<h2 id="2-two-devices">2. Two devices</h2>
+<pre class="mermaid"><code>sequenceDiagram
+    participant D1
+    participant D2
+    participant Relay
+    Note over D1: while D2 was away: Bob&#39;s messages, D1&#39;s messages, Bob&#39;s commit, D1&#39;s commit, a new group by D1
+    D2-&gt;&gt;Relay: fetch since last seen
+    Relay--&gt;&gt;D2: everything
+    D2-&gt;&gt;D2: Bob&#39;s messages ✅ (0005)
+    D2-&gt;&gt;D2: D1&#39;s messages: ✅ HD+F, if no gaps (0004)
+    D2-&gt;&gt;D2: Bob&#39;s commit ✅ (0008)
+    D2-&gt;&gt;D2: D1&#39;s commit ❌ (0007), D2 stuck from here in that group
+    Note over D2: D1&#39;s new group: never seen (0002)
+    Note over D2: new invites to Alice ✅ (0003)</code></pre>
+<h3 id="what-d2-rebuilds">What D2 rebuilds</h3>
+<table>
+<thead>
+<tr>
+<th>What happened while away</th>
+<th>Result</th>
+<th>See</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Bob invited Alice</td>
+<td>✅ in HD</td>
+<td>0003</td>
+</tr>
+<tr>
+<td>Bob's messages</td>
+<td>✅</td>
+<td>0005</td>
+</tr>
+<tr>
+<td>D1's messages</td>
+<td>✅ in HD+F, ⚠️ gaps lose messages</td>
+<td>0004</td>
+</tr>
+<tr>
+<td>Bob's commits</td>
+<td>✅ in HD</td>
+<td>0008</td>
+</tr>
+<tr>
+<td>D1's commits</td>
+<td>❌ stuck</td>
+<td>0007</td>
+</tr>
+<tr>
+<td>D1 created a group</td>
+<td>❌ never seen</td>
+<td>0002</td>
+</tr>
+<tr>
+<td>The relay deleted old events</td>
+<td>❌ D2 can never catch up in that group</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<h2 id="3-order">3. Order</h2>
+<p>Catching up is where the ordering rule matters most, because the
+relay gives everything at once:</p>
+<ol type="1">
+<li>Group by <strong>epoch</strong>. Work out the epochs from the
+commits (each commit says which epoch it ends).</li>
+<li>Inside an epoch: application messages, then the commit that ends it
+(the winning one, rule in 0007).</li>
+<li>Then the next epoch.</li>
+<li>For the <strong>own seat's messages</strong>: in generation order,
+so no gap is created by the processing order itself (bbeaf6ec throws
+away skipped keys).</li>
+<li><strong>Don't send</strong> in a group until it is caught up
+(0006).</li>
+</ol>
+<p>[open] How MDK orders a big catch-up today: by
+<code>created_at</code>, arrival, or epoch?</p>
+<h2 id="4-result">4. Result</h2>
+<p>The result is the sum of the others: ✅ for everything Bob does, ❌
+for anything D1 committed or created. So 0010 adds nothing new, but it
+is the <strong>best test</strong>: one script that replays
+everything.</p>
+<h2 id="5-test-cases">5. Test cases</h2>
+<ol type="1">
+<li>D2 offline, D1 sends 20 messages, D2 back: all 20, same order as on
+D1.</li>
+<li>D2 offline, Bob commits twice and sends in each epoch, D2 back: all
+messages, right epochs.</li>
+<li>D2 offline, D1 commits once: D2 stuck (shows 0007).</li>
+<li>D2 offline longer than the relay keeps events: D2 stuck (shows the
+relay limit).</li>
+</ol>
+</section>
+</main>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+mermaid.initialize({startOnLoad:false, sequence:{wrap:true}});
+let i=0;
+for (const el of document.querySelectorAll("pre.mermaid")) {
+  i++;
+  const src = el.textContent;
+  try { const r = await mermaid.render("osdiag"+i, src); el.innerHTML = r.svg; }
+  catch(e) { el.innerHTML = "<b style='color:#c00'>Diagram "+i+" error:</b> "+e.message; }
+}
+document.body.dataset.rendered = i;
+</script></body></html>
