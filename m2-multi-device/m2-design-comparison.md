@@ -1,13 +1,13 @@
 # Milestone 2: one KeyMaster, two computers. Which design?
 
-For Rene, from Eni and Claude, 14 Dec 2026. Based on reading code and docs; apart from the phone test (1.) and the collision
+14 Dec 2026. Based on reading code and docs; apart from the phone test (1.) and the collision
 test (2.) nothing was run.
 
 **Goal:** one phone, one identity, two White Noise computers in the same chats, every MLS signature on the phone.
 
 **Three options**
 - **a, one key per computer.** Each computer is its own member (leaf) of every chat. Built on upstream's multi-device.
-- **b1, one shared leaf, your commit `bbeaf6ec`.** Both computers are the same member and need the same MLS state.
+- **b1, one shared leaf, the DWDC OpenMLS fork's commit `bbeaf6ec`.** Both computers are the same member and need the same MLS state.
 - **b2, one shared leaf, upstream OpenMLS's `virtual-clients-draft`.** The computers form a small private MLS group and derive
   the shared leaf's keys from it.
 
@@ -26,7 +26,7 @@ listed at the end. *Analysis* = our conclusion, not tested.
 | Other members see | two devices | one | one |
 | Upstream fit | good | poor | poor today |
 | Effort, our side (**rough guess**) | 1-3 weeks | 2-3 months | 3-6 months, plus a Marmot protocol change |
-| Effort, phone change | Rene's estimate | none | Rene's estimate (same change as a) |
+| Effort, phone change | to be estimated | none | to be estimated (same change as a) |
 
 ## 1. What has to change
 
@@ -39,7 +39,7 @@ listed at the end. *Analysis* = our conclusion, not tested.
 | **OpenMLS** | nothing | port `bbeaf6ec` to 0.9.0; accept commits from the own leaf (OML `staged_commit.rs:164-169`) | switch on an unfinished feature (N 5.5) |
 | **White Noise** | linking screens exist (`app/device_panes.odin`); choose or show the device id | a way to hand over state | new linking and recovery screens |
 
-**Phone test (log 70):** null, `dev-a` and `dev-b` all gave the same key, `49477f9d…`. MLS doesn't allow the same key on two
+**Phone test:** null, `dev-a` and `dev-b` all gave the same key, `49477f9d…`. MLS doesn't allow the same key on two
 leaves (RFC 9420, 7.3), so a and b2 can't start without the phone change (N 4.3).
 
 ## 2. The phone change for a and b2: who chooses the device id?
@@ -129,30 +129,30 @@ b1 also needs no phone change and could work if only **one computer is used at a
 **12 January 2027** (W 3.2). They carry the null key. In a they look like an extra device that can't read; in b1 and b2 an invite can go
 to one of them. We should delete them, or wait, before testing on public relays.
 
-## 6. Eni's and Claude's view
+## 6. Recommendation
 
 > **We would choose a, with fix option 3 (the phone decides the device id).**
 >
 > - It is the only option where both computers can send freely without losing each other's messages.
-> - Most of it exists upstream. The missing part on our side is small; the phone change is Rene's to size.
+> - Most of it exists upstream. The missing part on our side is small; the phone change is still to be sized.
 > - b2 needs the same phone change, so a is not extra work if b2 becomes attractive later.
 > - A stolen laptop can be removed with tools that already exist, in chats with `account-devices`; others need an admin.
 >
 > **What would change our view:**
-> - You want other members to see only one device. Then b2 is the one to follow, as a longer project.
+> - Other members must see only one device. Then b2 is the one to follow, as a longer project.
 > - The phone can't be changed soon. Then only b1 is possible, with one computer at a time.
 > - Linking fails with a NIP-46 account in a first test. We would test this before anything else.
 
-## 7. Questions for Rene
+## 7. Open questions
 
-1. **Which option, and may other members see two devices?** *Checked:* your docs describe both modes and leave the choice to the user
+1. **Which option, and may other members see two devices?** *Checked:* the KeyVault design docs describe both modes and leave the choice to the user
    (DOC:104-107, :174-187). Code can't say which matters more for DWDC.
-2. **Will you change KeyMaster to use `device_id`, and who should choose it: the laptop or the phone (fix options 1-3)?**
-   *Checked:* the docs use a hardware id (DOC:136-147), the phone ignores the field (NSH:201-214). It is your app and your key paths.
+2. **Should KeyMaster change to use `device_id`, and who should choose it: the laptop or the phone (fix options 1-3)?**
+   *Checked:* the docs use a hardware id (DOC:136-147), the phone ignores the field (NSH:201-214). That is a KeyMaster decision.
 3. **Should the phone sign identity proofs only for MLS keys it made itself?** *Checked:* today it signs for any key, without a prompt
-   (NSH:243-252). We can't see whether something of yours depends on that.
+   (NSH:243-252). We can't see whether anything depends on that.
 4. **What was `bbeaf6ec` meant for?** *Checked:* none of the DWDC repos we have turns it on, and the docs don't say how two computers
-   would share MLS state (N 5.1, 5.4). If you have a plan for that, b1 looks better than we describe it.
+   would share MLS state (N 5.1, 5.4). If there is a plan for that, b1 looks better than we describe it.
 
 ---
 **Short names.** NSH = `NostrServiceHandler.java`; it, `Realm.java`, `ServiceChannel.java` and `KeyMasterController.java` are in
@@ -160,5 +160,5 @@ to one of them. We should delete them, or wait, before testing on public relays.
 `keymaster-avatar/crates/km-nostr-client/src/lib.rs`; `seed.rs` = `keymaster-avatar/crates/avatar/src/seed.rs`. DOC =
 `whitenoise-doc/key-management/keyvault-mls-design.md`. MDK = `whitenoise-linux/vendor/mdk` (with our M1 patch); in it ENG =
 `crates/cgka-engine/src`, APP = `crates/marmot-app/src`, EXP = `docs/explorations-of-multi-device.md`, `custom_extensions.md` =
-`docs/marmot-architecture/further-context/custom_extensions.md`, `device_removal.rs` = APP `client/device_removal.rs`. OML = your OpenMLS
+`docs/marmot-architecture/further-context/custom_extensions.md`, `device_removal.rs` = APP `client/device_removal.rs`. OML = the DWDC OpenMLS
 fork, `openmls/src/group/mls_group/`. UOML = upstream OpenMLS 6100df3, `openmls/src/` (`vc_derivation_info.rs` is in `components/`).

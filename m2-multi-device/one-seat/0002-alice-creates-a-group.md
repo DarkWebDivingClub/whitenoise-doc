@@ -2,7 +2,7 @@
 
 **Headline:** Alice, on D1, creates a group "Lunch" and adds Bob.
 
-Rene's design for this step: `whitenoise-doc/examples/group-creation-example-hdseed.md` steps 6-11 (RD below), and
+The HD-seed design for this step: `whitenoise-doc/examples/group-creation-example-hdseed.md` steps 6-11 (RD below), and
 `protocol/mdk-key-flow.md` section 4 (MKF).
 
 ## 1. One device
@@ -58,10 +58,10 @@ sequenceDiagram
 | Epoch-0 secrets, K0 | ❌ | random on D1, never sent |
 | The commit | ❌ | outer layer needs K0. Inside: it is Alice's own commit, OpenMLS refuses it (`OwnCommit`), and the path secrets are encrypted to Bob, not to Alice's own leaf [code + RFC, `../m2-d1-reading.md` 5.3] |
 | Epoch-1 secrets, tree | ❌ | only in Bob's Welcome, encrypted to **Bob's** init key |
-| Alice's new leaf key | ⚠️ | in Rene's design it comes from the phone, so D2 could get the private part. But without the rest it is no use |
+| Alice's new leaf key | ⚠️ | in the HD-seed design it comes from the phone, so D2 could get the private part. But without the rest it is no use |
 
 **Stronger problem than 0001:** creating a group is a purely local act. D2 gets **no signal it can read**, so it can't
-even start to rebuild. Rene's HD design moves the **long-term keys** to the phone, but the **group secrets** (group id,
+even start to rebuild. The HD-seed design moves the **long-term keys** to the phone, but the **group secrets** (group id,
 epoch secrets, path secrets) are still random on D1.
 
 ## 3. Order
@@ -73,7 +73,7 @@ Nothing to order between D1 and D2, because D2 sees nothing.
 | | |
 |---|---|
 | Today (M1) | ❌ D2 never hears of the group |
-| Rene's HD design | ❌ same: it fixes keys, not group secrets |
+| HD-seed design | ❌ same: it fixes keys, not group secrets |
 
 ## 5. Ways to fix (for discussion)
 

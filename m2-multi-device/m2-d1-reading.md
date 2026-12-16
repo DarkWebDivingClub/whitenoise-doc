@@ -1,8 +1,8 @@
-# M2.D1: reading notes (several devices: phone, M1 code, upstream, Rene's fork)
+# M2.D1: reading notes (several devices: phone, M1 code, upstream, the DWDC openmls fork)
 
 14 Dec 2026, read-only. No comparison or recommendation here (that is M2.D3).
 
-**Marks:** [code] read in source. [doc] read in a document. [RFC] RFC 9420 (`ref/rfc9420.txt`, log 72); cited
+**Marks:** [code] read in source. [doc] read in a document. [RFC] RFC 9420 (`ref/rfc9420.txt`); cited
 by line where checked, otherwise from memory. [analysis] follows from the code, not tested. [open] not known.
 
 **Paths**
@@ -14,12 +14,12 @@ by line where checked, otherwise from memory. [analysis] follows from the code, 
 | KA | `keymaster-avatar` | a100bc8 |
 | KB | `km-bunker` | 370b675 |
 | MDK | `whitenoise-linux/vendor/mdk` **with the 14 patches applied** (line numbers are of the patched tree) | 4768ef1c + patches, WN d412f0fb |
-| OML | `openmls` (Rene's fork) | bbeaf6ec |
+| OML | `openmls` (DWDC fork) | bbeaf6ec |
 | DOC | `whitenoise-doc` | d75a3c2 |
 | KV | `keyvault-rs`, read with `git show v0.6.0:<path>`, no checkout | tag v0.6.0 = f59ec94 |
 | UOML | `ref/openmls-6100df3/openmls/src` (not under `src/`): upstream OpenMLS, the rev MDK pins | 6100df3f |
 
-The phone's installed build is not known. Log 70 matches a3ce114.
+The phone's installed build is not known. Its log output from our test matches a3ce114.
 
 ## 0. Main findings
 
@@ -32,7 +32,7 @@ The phone's installed build is not known. Log 70 matches a3ce114.
    shared-leaf feature, `virtual-clients-draft`; MDK doesn't mention it (5.5).
 4. **M1 recovers from a phone app restart.** km-bunker calls `get_mls_pubkey` again and retries once. Not an M1 bug
    (section 2).
-5. **Nothing binds a laptop to a device key** (section 3). With the derivation in Rene's docs, a free choice of
+5. **Nothing binds a laptop to a device key** (section 3). With the derivation in the KeyVault design docs, a free choice of
    `device_id` can reach another identity's MLS key: real collision found in 169 s (3.3).
 
 ## 1. The phone (NSH)
@@ -42,7 +42,7 @@ The phone's installed build is not known. Log 70 matches a3ce114.
 - `get_mls_pubkey` keeps only an in-memory entry: `mlsPubkeyToMangled`, a `HashMap` (NSH:73), written at NSH:213-214.
   Nothing in the method writes to a store (NSH:200-216). The second cache, `hpkePubkeyToPath` (NSH:74), is also in
   memory and is filled only by HPKE calls (NSH:289, :376). [code]
-- So log 70 left nothing persistent on the phone, and only one cache entry, because all six keys were equal. [analysis]
+- So the phone test left nothing persistent on the phone, and only one cache entry, because all six keys were equal. [analysis]
 - Lifetime: the cache belongs to the handler, the handler to the realm (KMC `Realm.java:170`, `:284-286`), and realms
   are held in memory (KMC `KeyMaster.java:23`). So the cache is also lost when **the realm is removed**, for example when
   its last connector is detached (KMC `KeyMasterController.java:271-274`), not only on an app restart. [code]
@@ -54,7 +54,7 @@ The phone's installed build is not known. Log 70 matches a3ce114.
   established by the prior `get_mls_pubkey` call", and its signature has only `data` (:80). `signing-agent-api.md:116-118`
   and `:181-184` match the code.
 - Empty cache: `unknown MLS pubkey — call get_mls_pubkey first` (NSH:226-228). The transport wraps it as code -32603 with
-  the text unchanged (KMC `ServiceChannel.java:109-118`, `NostrTransport.java:564-569`). Same text live in log 23:7-8.
+  the text unchanged (KMC `ServiceChannel.java:109-118`, `NostrTransport.java:564-569`). Same text seen live in a phone log.
 - After an app restart the cache is empty, so this is the first answer to `mls_sign`. [analysis] The realm must also be
   attached again first; whether the Android app restores realms by itself is [open], its code is not in this repo.
 
@@ -63,7 +63,7 @@ The phone's installed build is not known. Log 70 matches a3ce114.
 Today `getMlsPubkey` never reads `request.deviceId()`. The field exists (KMC `MlsPublicKeyRequest.java:3`). The key comes
 from the identity's level-3 hash only (NSH:204-209).
 
-Rene's docs define the device-bound key as `mangle(identity + ":" + deviceId)` at level 3 of the path
+The KeyVault design docs define the device-bound key as `mangle(identity + ":" + deviceId)` at level 3 of the path
 (DOC `key-management/keyvault-mls-design.md:134-147`). The reference library does the same
 (`wn-kv-test/crates/core/src/km_light.rs:85-90`). With that scheme:
 
@@ -102,7 +102,7 @@ record (identity + device), and NSH:70, :73, :214, :225-229, :279-289, :303, :32
    `crates/avatar/src/local_api.rs:332`). That **opens** the breaker for 15, 30, then 60 s (`external_signer.rs:292`).
 
 **Result: not an M1 bug.** Never seen live: no run log contains km-bunker's "registering once" line, including the M1.3.8
-reattach (log 52:55, 942 ms). A live test is possible later; not needed for D1.
+reattach (seen in a phone log, 942 ms). A live test is possible later; not needed for D1.
 
 ## 3. Does anything bind a laptop to its own `device_id`?
 
@@ -284,7 +284,7 @@ restricted by this check. For M2.D3.
 | km-nostr-client | KA `crates/km-nostr-client/src/lib.rs:150` | hard-coded null |
 | phone | NSH:201-209 | ignored |
 
-## 5. Rene's side: shared leaf and bbeaf6ec
+## 5. Shared leaf and bbeaf6ec
 
 ### 5.1 What the docs say about shared mode [doc]
 
@@ -324,13 +324,13 @@ restricted by this check. For M2.D3.
 
 - I found no code in `src/mdk`, `src/wn-kv-test` or `src/dwdc-whitenoise-linux` that turns the flag on. They only pin the
   version (for example `src/mdk/Cargo.lock:3284`).
-- Upstream MDK uses openmls 0.9.0 at rev 6100df3f (MDK `Cargo.toml:54`); the fork is tagged v0.8.1-dwdc.4. Our M1 notes
-  say bbeaf6ec doesn't apply to it as it is (`notes/m1-sequence-walkthrough.md:216`).
+- Upstream MDK uses openmls 0.9.0 at rev 6100df3f (MDK `Cargo.toml:54`); the fork is tagged v0.8.1-dwdc.4. An M1 check
+  found that bbeaf6ec doesn't apply to it as it is.
 - Upstream looked at shared leaves (MLS Virtual Clients) and calls them "not a good baseline for Marmot today"
   (MDK `docs/explorations-of-multi-device.md:352-353`). It also says never to copy live MLS state between devices
   (:18-19, :386-393).
 
-### 5.5 Upstream OpenMLS has its own shared-leaf feature (found 14 Dec, log 72)
+### 5.5 Upstream OpenMLS has its own shared-leaf feature (found 14 Dec)
 
 Feature flag `virtual-clients-draft`, in the rev MDK pins. It implements the MLS Virtual Clients draft. [code]
 
@@ -343,7 +343,7 @@ Feature flag `virtual-clients-draft`, in the rev MDK pins. It implements the MLS
   `Signature Key` derivation is left for later (:45-46).
 - **MDK doesn't use it:** no mention in its `.rs`, `.toml` or `.md` files; it enables only `extensions-draft`
   (MDK `Cargo.toml:54`). That flag doesn't pull it in: the dependency goes the
-  other way (`ref/openmls-6100df3/openmls/Cargo.toml:92-101`, :116-127; log 73). So it is **off** in upstream's build. Upstream's
+  other way (`ref/openmls-6100df3/openmls/Cargo.toml:92-101`, :116-127). So it is **off** in upstream's build. Upstream's
   opinion on the model is in 5.4.
 - **Consequence [analysis]:** design b has two possible bases, bbeaf6ec and this one. Both still need the two computers to
   coordinate, and neither fits MDK as it is. M2.D3 must compare b in its stronger form too.
@@ -351,16 +351,13 @@ Feature flag `virtual-clients-draft`, in the rev MDK pins. It implements the MLS
 ## 6. Not known
 
 - The phone's installed build, and whether the Android app restores realms after a restart (not in our clone).
-- `key-derivation.md`, the authority for the frozen paths, belongs to another folder, **`keymaster-wks`**:
-  `keymaster/doc/X509.md:92`, :125 and :692 link to `../../keymaster-wks/doc/key-derivation.md`, so it would be
-  `src/keymaster-wks/doc/key-derivation.md` here. Not in `src/`. Also named in KMC `Identity.java:13`,
+- `key-derivation.md`, the authority for the frozen paths, is KeyMaster project documentation outside the code
+  repositories read here (`keymaster/doc/X509.md:92`, :125 and :692 link to it). Also named in KMC `Identity.java:13`,
   `IdentityPaths.java:12`, `Realm.java:46`, `RealmPaths.java:8`.
-- net.h3 is not relevant to M2 (Eni, 14 Dec).
 - Linking two NIP-46 accounts in upstream: no test found, not tried.
 - Upstream's OpenMLS: only the parts cited as UOML were read. MDK `Cargo.lock:3703-3705` pins 0.9.0, rev
-  6100df3fb1d8c3eeab53e349fcbd621f98c44fe2. Path on this laptop, recorded in M1 (`notes/m1-sequence-walkthrough.md:27`):
-  `~/.cargo/git/checkouts/openmls-5f1d9effd259731d/6100df3`.
+  6100df3fb1d8c3eeab53e349fcbd621f98c44fe2.
 
-## 7. Questions for Rene
+## 7. Open questions
 
 None now.

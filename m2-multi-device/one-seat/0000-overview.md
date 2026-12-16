@@ -3,7 +3,7 @@
 Can device 2 rebuild Alice's MLS state just by reading device 1's signals, and the other way round? And how do both
 devices end up with the same messages in the same order?
 
-Rene's earlier work is in `whitenoise-doc`. Most useful:
+Earlier design work is in `whitenoise-doc`. Most useful:
 - `examples/group-creation-example-hdseed.md`: his one-seat (shared mode) design, step by step: login, key packages,
   group creation, Welcome, messages. Keys from the phone, including HPKE init keys (`mls_next_hpke_init_key`,
   `mls_hpke_decap`).
@@ -44,7 +44,7 @@ device through the relay or the phone. Each scenario below checks this.
 Today (M1) only the **signature key** is on the phone. Init keys, leaf encryption keys, group ids, epoch-0 secrets and
 path secrets are random and local. [code, `../m2-d1-reading.md` 5.3]
 
-Rene's HD design moves the **init keys and Alice's leaf keys** to the phone too. Still random and local in his design:
+The HD-seed design moves the **init keys and Alice's leaf keys** to the phone too. Still random and local in that design:
 group id, epoch-0 secrets, path secrets in commits, and the throwaway keys of kind-445 events (those don't matter).
 
 
@@ -63,7 +63,7 @@ group id, epoch-0 secrets, path secrets in commits, and the throwaway keys of ki
 
 | # | File | Headline | Result |
 |---|---|---|---|
-| 0001 | `0001-alice-logs-in.md` | Alice logs in on D1, then on D2 | today ⚠️, Rene's HD design ✅ |
+| 0001 | `0001-alice-logs-in.md` | Alice logs in on D1, then on D2 | today ⚠️, the HD-seed design ✅ |
 | 0002 | `0002-alice-creates-a-group.md` | Alice creates a group with Bob | ❌ in both: D2 never hears of the group |
 | 0003 | `0003-bob-invites-alice.md` | Bob invites Alice | M1 ❌, HD ✅ both join from the same Welcome |
 | 0004 | `0004-alice-sends-from-d1.md` | Alice sends a message from D1 | HD+F ✅ in order, ⚠️ a gap loses a message on D2 |
@@ -74,7 +74,7 @@ group id, epoch-0 secrets, path secrets in commits, and the throwaway keys of ki
 | 0009 | `0009-both-devices-send-at-once.md` | D1 and D2 send at the same time | ❌ all: members end with different histories |
 | 0010 | `0010-d2-offline-comes-back.md` | D2 was offline and comes back | sum of the others; best end-to-end test |
 
-**Variants:** M1 = today's code. HD = Rene's HD design (keys from the phone). HD+F = HD + bbeaf6ec
+**Variants:** M1 = today's code. HD = the HD-seed design (keys from the phone). HD+F = HD + bbeaf6ec
 (`allow_own_message_decryption`).
 
 ## Summary

@@ -2,7 +2,7 @@
 
 **Headline:** Alice types on D1 and, a second later, on D2, before either has seen the other's message.
 
-Rene's own doc names this: `key-management/keyvault-mls-design.md:502-520` ("Shared Mode Sender Ratchet Coordination").
+The KeyVault design doc names this: `key-management/keyvault-mls-design.md:502-520` ("Shared Mode Sender Ratchet Coordination").
 
 ## 1. One device
 

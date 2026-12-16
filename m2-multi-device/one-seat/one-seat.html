@@ -34,7 +34,7 @@ overview</h1>
 <p>Can device 2 rebuild Alice's MLS state just by reading device 1's
 signals, and the other way round? And how do both devices end up with
 the same messages in the same order?</p>
-<p>Rene's earlier work is in <code>whitenoise-doc</code>. Most
+<p>Earlier design work is in <code>whitenoise-doc</code>. Most
 useful:</p>
 <ul>
 <li><code>examples/group-creation-example-hdseed.md</code>: his one-seat
@@ -118,8 +118,8 @@ through the relay or the phone. Each scenario below checks this.</p>
 Init keys, leaf encryption keys, group ids, epoch-0 secrets and path
 secrets are random and local. [code, <code>../m2-d1-reading.md</code>
 5.3]</p>
-<p>Rene's HD design moves the <strong>init keys and Alice's leaf
-keys</strong> to the phone too. Still random and local in his design:
+<p>The HD-seed design moves the <strong>init keys and Alice's leaf
+keys</strong> to the phone too. Still random and local in that design:
 group id, epoch-0 secrets, path secrets in commits, and the throwaway
 keys of kind-445 events (those don't matter).</p>
 <h2 id="where-alices-mls-state-lives-per-group">Where Alice's MLS state
@@ -180,7 +180,7 @@ lives (per group)</h2>
 <td>0001</td>
 <td><code>0001-alice-logs-in.md</code></td>
 <td>Alice logs in on D1, then on D2</td>
-<td>today ⚠️, Rene's HD design ✅</td>
+<td>today ⚠️, the HD-seed design ✅</td>
 </tr>
 <tr>
 <td>0002</td>
@@ -238,7 +238,7 @@ lives (per group)</h2>
 </tr>
 </tbody>
 </table>
-<p><strong>Variants:</strong> M1 = today's code. HD = Rene's HD design
+<p><strong>Variants:</strong> M1 = today's code. HD = the HD-seed design
 (keys from the phone). HD+F = HD + bbeaf6ec
 (<code>allow_own_message_decryption</code>).</p>
 <h2 id="summary">Summary</h2>
@@ -292,7 +292,7 @@ active device?</li>
 <h1 id="0001-alice-logs-in">0001 Alice logs in</h1>
 <p><strong>Headline:</strong> Alice logs in to White Noise with her
 KeyMaster, first on D1, later on D2.</p>
-<p>Rene's design for this step:
+<p>The HD-seed design for this step:
 <code>whitenoise-doc/examples/group-creation-example-hdseed.md</code>
 steps 2-4 (RD below), and
 <code>key-management/keyvault-mls-design.md:109-132</code>, :296-317
@@ -312,7 +312,7 @@ steps 2-4 (RD below), and
     Phone--&gt;&gt;D1: signature
     D1-&gt;&gt;Relay: publish key package KP0 (kind 30443)
     Note over D1: state: S, private I0. No groups yet</code></pre>
-<h3 id="1b-renes-hd-seed-design-rd-steps-3-4">1b. Rene's HD-seed design
+<h3 id="1b-the-hd-seed-design-rd-steps-3-4">1b. The HD-seed design
 (RD steps 3-4)</h3>
 <pre class="mermaid"><code>sequenceDiagram
     participant D1
@@ -346,7 +346,7 @@ sent to I0 is done by the phone (<code>mls_hpke_decap</code>, RD step
         Note over D2: ❌ private I0 is on D1 only
         D2-&gt;&gt;D2: make I0&#39; (random)
         D2-&gt;&gt;Relay: publish KP0&#39; (second package, same S)
-    else Rene&#39;s design
+    else HD-seed design
         Note over D2: I0 is index 0 on the phone, so D2 can use it too
         D2-&gt;&gt;Phone: mls_next_hpke_init_key(I0)
         Phone--&gt;&gt;D2: I1 (next index)
@@ -359,7 +359,7 @@ signals</h3>
 <tr>
 <th>Value</th>
 <th>Today</th>
-<th>Rene's design</th>
+<th>HD-seed design</th>
 <th>How</th>
 </tr>
 </thead>
@@ -368,7 +368,7 @@ signals</h3>
 <td>Signature key S</td>
 <td>✅</td>
 <td>✅</td>
-<td>phone, same key (log 70)</td>
+<td>phone, same key (our phone test)</td>
 </tr>
 <tr>
 <td>Identity proof</td>
@@ -392,7 +392,7 @@ sync channel" (KMD:316-317)</td>
 </tr>
 </tbody>
 </table>
-<p>So <strong>Rene's design already solves login</strong>: D2 reads D1's
+<p>So <strong>the HD-seed design already solves login</strong>: D2 reads D1's
 signal (the published key package) and rebuilds the state (the HPKE
 index).</p>
 <h2 id="3-order">3. Order</h2>
@@ -412,13 +412,13 @@ login; worth one test case.</p>
 before any group exists</td>
 </tr>
 <tr>
-<td>Rene's design</td>
+<td>HD-seed design</td>
 <td>✅ D2 rebuilds everything from the phone + the relay</td>
 </tr>
 </tbody>
 </table>
-<h2 id="5-what-is-missing-for-renes-design">5. What is missing for
-Rene's design</h2>
+<h2 id="5-what-is-missing-for-the-hd-seed-design">5. What is missing for
+the HD-seed design</h2>
 <ul>
 <li><strong>Phone:</strong> <code>mls_next_hpke_init_key</code> and
 <code>mls_hpke_decap</code> (RD's names). The phone has HPKE methods
@@ -427,7 +427,7 @@ names.</li>
 <li><strong>MDK:</strong> a CryptoProvider that keeps only the public
 init key and calls the phone for decapsulation (RD step 4a,
 <code>KeyMasterCryptoProvider</code>, RD step 3c). Not in our M1 build.
-[open: check if Rene's fork has it]</li>
+[open: check if the DWDC fork has it]</li>
 </ul>
 <h2 id="6-questions">6. Questions</h2>
 <ul>
@@ -440,7 +440,7 @@ init key and calls the phone for decapsulation (RD step 4a,
 with Bob</h1>
 <p><strong>Headline:</strong> Alice, on D1, creates a group "Lunch" and
 adds Bob.</p>
-<p>Rene's design for this step:
+<p>The HD-seed design for this step:
 <code>whitenoise-doc/examples/group-creation-example-hdseed.md</code>
 steps 6-11 (RD below), and <code>protocol/mdk-key-flow.md</code> section
 4 (MKF).</p>
@@ -519,14 +519,14 @@ key</td>
 <tr>
 <td>Alice's new leaf key</td>
 <td>⚠️</td>
-<td>in Rene's design it comes from the phone, so D2 could get the
+<td>in the HD-seed design it comes from the phone, so D2 could get the
 private part. But without the rest it is no use</td>
 </tr>
 </tbody>
 </table>
 <p><strong>Stronger problem than 0001:</strong> creating a group is a
 purely local act. D2 gets <strong>no signal it can read</strong>, so it
-can't even start to rebuild. Rene's HD design moves the
+can't even start to rebuild. The HD-seed design moves the
 <strong>long-term keys</strong> to the phone, but the <strong>group
 secrets</strong> (group id, epoch secrets, path secrets) are still
 random on D1.</p>
@@ -540,7 +540,7 @@ random on D1.</p>
 <td>❌ D2 never hears of the group</td>
 </tr>
 <tr>
-<td>Rene's HD design</td>
+<td>HD-seed design</td>
 <td>❌ same: it fixes keys, not group secrets</td>
 </tr>
 </tbody>
@@ -576,15 +576,15 @@ Bigger change.</li>
 <h1 id="0003-bob-invites-alice">0003 Bob invites Alice</h1>
 <p><strong>Headline:</strong> Bob creates a group (or has one) and adds
 Alice. Alice is logged in on D1 and D2 (0001).</p>
-<p>Rene's design:
+<p>The HD-seed design:
 <code>whitenoise-doc/examples/group-creation-example-hdseed.md</code>
 steps 7-11 (RD), seen from Bob's side.</p>
 <p><strong>Variants used from here on:</strong></p>
 <ul>
 <li><strong>M1</strong> = today's code.</li>
-<li><strong>HD</strong> = Rene's HD design: init keys and Alice's leaf
+<li><strong>HD</strong> = the HD-seed design: init keys and Alice's leaf
 keys come from the phone (0001).</li>
-<li><strong>HD+F</strong> = HD plus Rene's openmls flag
+<li><strong>HD+F</strong> = HD plus the DWDC openmls fork's flag
 <code>allow_own_message_decryption</code> (bbeaf6ec,
 <code>../m2-d1-reading.md</code> 5.2).</li>
 </ul>
@@ -706,7 +706,7 @@ exporter secret (compare hashes).</li>
 from D1</h1>
 <p><strong>Headline:</strong> Alice types "Hello" on D1 and presses
 enter. What happens on Bob's side, and on D2?</p>
-<p>Rene's design: <code>whitenoise-doc/protocol/mdk-key-flow.md</code>
+<p>The HD-seed design: <code>whitenoise-doc/protocol/mdk-key-flow.md</code>
 section 6, <code>group-creation-example-hdseed.md</code> step 12.</p>
 <h2 id="1-one-device">1. One device</h2>
 <pre class="mermaid"><code>sequenceDiagram
@@ -963,7 +963,7 @@ Bob's side.</li>
 changes the group from D1 (new epoch)</h1>
 <p><strong>Headline:</strong> Alice, on D1, adds Carol (or removes
 someone, or refreshes her key). This makes a commit: epoch N → N+1.</p>
-<p>Rene's design: <code>group-creation-example-hdseed.md</code> steps
+<p>The HD-seed design: <code>group-creation-example-hdseed.md</code> steps
 8-9 ("Every commit includes an UpdatePath", "path secrets encrypted to
 co-path nodes as usual").</p>
 <h2 id="1-one-device">1. One device</h2>
@@ -1094,7 +1094,7 @@ commit</td>
 </tr>
 </tbody>
 </table>
-<p>Fix 1 fits Rene's model best: like the init keys in 0001, the secret
+<p>Fix 1 fits the HD-seed model best: like the init keys in 0001, the secret
 comes from the phone and the relay tells D2 which one. <strong>This is
 the key open question.</strong></p>
 <h2 id="6-test-cases">6. Test cases</h2>
@@ -1208,7 +1208,7 @@ commit first: message still readable on both.</li>
 same time</h1>
 <p><strong>Headline:</strong> Alice types on D1 and, a second later, on
 D2, before either has seen the other's message.</p>
-<p>Rene's own doc names this:
+<p>The KeyVault design doc names this:
 <code>key-management/keyvault-mls-design.md:502-520</code> ("Shared Mode
 Sender Ratchet Coordination").</p>
 <h2 id="1-one-device">1. One device</h2>

@@ -4,7 +4,7 @@
 
 
 
-Rene's design: `whitenoise-doc/protocol/mdk-key-flow.md` section 6, `group-creation-example-hdseed.md` step 12.
+The HD-seed design: `whitenoise-doc/protocol/mdk-key-flow.md` section 6, `group-creation-example-hdseed.md` step 12.
 
 ## 1. One device
 

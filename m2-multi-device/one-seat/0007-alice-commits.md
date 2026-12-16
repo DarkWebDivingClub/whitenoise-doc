@@ -2,7 +2,7 @@
 
 **Headline:** Alice, on D1, adds Carol (or removes someone, or refreshes her key). This makes a commit: epoch N → N+1.
 
-Rene's design: `group-creation-example-hdseed.md` steps 8-9 ("Every commit includes an UpdatePath", "path secrets
+The HD-seed design: `group-creation-example-hdseed.md` steps 8-9 ("Every commit includes an UpdatePath", "path secrets
 encrypted to co-path nodes as usual").
 
 ## 1. One device
@@ -79,7 +79,7 @@ Before order even matters, D2 can't follow. Once it can (fixes below), two more 
 | 4. `virtual-clients-draft` (upstream OpenMLS) | Siblings derive the commit secrets from a shared hidden group | Unfinished, off in MDK, needs the hidden group to be in sync (`../m2-d1-reading.md` 5.5) |
 | 5. Only one device ever commits | e.g. only D1 commits; D2 asks D1 to do it | Doesn't help: D2 still can't follow D1's commit |
 
-Fix 1 fits Rene's model best: like the init keys in 0001, the secret comes from the phone and the relay tells D2 which
+Fix 1 fits the HD-seed model best: like the init keys in 0001, the secret comes from the phone and the relay tells D2 which
 one. **This is the key open question.**
 
 ## 6. Test cases

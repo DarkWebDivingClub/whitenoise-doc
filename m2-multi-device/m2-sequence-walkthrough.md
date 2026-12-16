@@ -5,7 +5,7 @@
 **Designs**
 - **a**: device-bound. Each computer has its own MLS key (`device_id` non-null) and its own leaf. Base: upstream MDK's
   multi-device.
-- **b1**: shared leaf with Rene's OpenMLS commit `bbeaf6ec` (flag `allow_own_message_decryption`).
+- **b1**: shared leaf with the DWDC OpenMLS fork's commit `bbeaf6ec` (flag `allow_own_message_decryption`).
 - **b2**: shared leaf with upstream OpenMLS's `virtual-clients-draft` (VC). The computers form a small private MLS group,
   the **emulation group**, and derive the shared leaf's keys from it.
 
@@ -13,9 +13,9 @@
 conclusion, not tested. [open] not known.
 
 **Paths:** MDK = `src/whitenoise-linux/vendor/mdk` (14 patches applied); APP = MDK `crates/marmot-app/src`; ENG = MDK
-`crates/cgka-engine/src`; OML = `src/openmls/openmls/src` (Rene's fork, bbeaf6ec); UOML =
+`crates/cgka-engine/src`; OML = `src/openmls/openmls/src` (DWDC fork, bbeaf6ec); UOML =
 `ref/openmls-6100df3/openmls/src` (upstream, the rev MDK pins); NSH = the phone's `NostrServiceHandler.java`; KB =
-`src/km-bunker/src`; D1 note = `notes/m2-d1-reading.md`.
+`src/km-bunker/src`; D1 note = [`m2-d1-reading.md`](m2-d1-reading.md).
 
 In the flows, **D1** and **D2** are computer 1 and computer 2. "D1 note" always means the reading note.
 
@@ -25,7 +25,7 @@ In the flows, **D1** and **D2** are computer 1 and computer 2. "D1 note" always 
 |---|---|---|---|
 | Phone | must use `device_id`, in the path and in the cache (D1 note 1.3) | nothing for the shared key | nothing for the shared leaf; but **the same change as a** for the emulation group, see 0.1 |
 | km-bunker, km-nostr-client | must pass a `device_id` (today: refused, KB `bunker.rs:384`, :405) | nothing | same as a, see 0.1 |
-| OpenMLS | upstream as pinned | port bbeaf6ec to 0.9.0 (our M1 check: it doesn't apply, `notes/m1-sequence-walkthrough.md:216`) | switch on an unfinished feature that MDK's build has off (section 1) |
+| OpenMLS | upstream as pinned | port bbeaf6ec to 0.9.0 (our M1 check: it doesn't apply) | switch on an unfinished feature that MDK's build has off (section 1) |
 | MDK | multi-device exists | nothing exists: no state sharing, no own-leaf handling | nothing exists: no emulation group, no VC calls |
 
 All three run one km-bunker per computer: one process binds one client (KB `bunker.rs:170-177`, :253-255). [code]
@@ -43,7 +43,7 @@ draft is left for later (`components/vc_derivation_info.rs:43-46`). [code]
 | Phone, today's null key | Only for **one** computer. The second leaf with the same key is refused |
 | Made locally on each computer | No |
 
-So with Rene's rule, **b2 needs everything design a needs on the phone**, plus the shared null key for the chats. The open
+So with the every-signature-on-the-phone rule, **b2 needs everything design a needs on the phone**, plus the shared null key for the chats. The open
 points about binding a laptop to its id and about the 31-bit collision (D1 note 3.2, 3.3) apply to b2 as well. [analysis]
 
 ## 1. Is `virtual-clients-draft` on in upstream's build? No
@@ -180,7 +180,7 @@ What could still break [analysis]:
 | | What happens | Where it breaks |
 |---|---|---|
 | **a** | New data folder, new `device_id`, `get_mls_pubkey(device_id)`, marker written, key package published in its own slot. Then linking: compare the emoji code; one admin commit in the device group adds D2 (ENG `link_device.rs:1-8`) | M1 hard-codes `None` (APP `runtime/mod.rs:9405`). Phone ignores the id. Login alone doesn't give D2 the old chats: plain sign-in "does not restore existing chats/messages" (MDK `current-state.md:193-194` [doc]) |
-| **b1** | Works today in the narrow sense: D2 logs in with the null key and gets `49477f9d…` | D2 has the key but **no groups**. It needs D1's MLS state for every group (OpenMLS storage, epoch secrets, ratchets). No code does this; Rene's docs say it must be stored and backed up but not how it is shared (D1 note 5.1) |
+| **b1** | Works today in the narrow sense: D2 logs in with the null key and gets `49477f9d…` | D2 has the key but **no groups**. It needs D1's MLS state for every group (OpenMLS storage, epoch secrets, ratchets). No code does this; the KeyVault design docs say it must be stored and backed up but not how it is shared (D1 note 5.1) |
 | **b2** | D2 gets its own leaf in the emulation group, then can derive the shared leaf's keys | MDK has none of this. D2's emulation leaf needs a signature key of its own (section 0). Joining old groups: see 3.5 |
 
 ### 3.2 Key packages
@@ -278,7 +278,7 @@ messages come from the own leaf. [analysis]
 
 | | What happens | Where it breaks |
 |---|---|---|
-| **a** | D1 and D2 commit like two members. If both commit in the same epoch, only one branch survives; MDK settles this on its own (convergence, ENG `canonicalization.rs`). The loser's same-account Add or self-update isn't sent again automatically (ENG `own_account_devices.rs:24-25`) | Rene's doc line "Both devices can commit independently without epoch conflicts" (`keyvault-mls-design.md:170`) is too strong: there is no **leaf** conflict, but there can still be an epoch race [analysis] |
+| **a** | D1 and D2 commit like two members. If both commit in the same epoch, only one branch survives; MDK settles this on its own (convergence, ENG `canonicalization.rs`). The loser's same-account Add or self-update isn't sent again automatically (ENG `own_account_devices.rs:24-25`) | The KeyVault design doc's line "Both devices can commit independently without epoch conflicts" (`keyvault-mls-design.md:170`) is too strong: there is no **leaf** conflict, but there can still be an epoch race [analysis] |
 | **b1** | D2 can't follow D1's commits (2.1). Docs: "Only one device should actively commit" (`keyvault-mls-design.md:130-132` [doc]) | Even with one committing computer, the other is stuck after each commit until it gets the new state. If both commit: two different leaf keys for one leaf, and each computer keeps only its own private key. Whoever loses can't continue on the winning branch [analysis] |
 | **b2** | D2 follows D1's commits, with or without path | Race: both derive from their own place in the operation tree, so the secrets differ and can't clash (UOML `components/vc_operation_tree.rs:15-18`). The loser drops its commit and processes the winner's; a burned generation is harmless (`commit_builder.rs:570-574`). MDK's own-commit handling expects own commits to be **its own** and stored with a checkpoint (ENG `openmls_projection.rs:4039-4082`) [analysis: needs rework] |
 

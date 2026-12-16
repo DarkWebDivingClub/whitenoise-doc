@@ -1,19 +1,19 @@
 # Milestone 2: one KeyMaster, two computers, explained in scenarios
 
-For the meeting with Rene, 16 Dec 2026, 9:00. Eni (with Claude). Based on `m2-design-comparison.md`, `m2-sequence-walkthrough.md` (W) and `m2-d1-reading.md` (N); the `path:line` sources are there. Diagrams are simplified: they show the idea, not every message.
+16 Dec 2026. Based on `m2-design-comparison.md`, `m2-sequence-walkthrough.md` (W) and `m2-d1-reading.md` (N); the `path:line` sources are there. Diagrams are simplified: they show the idea, not every message.
 
 ## The cast
 
 | Who | What |
 |---|---|
-| **C1**, **C2** | Eni's two computers. Each runs White Noise (WN) and its own km-bunker. "C1 → Phone" means WN → km-bunker → km-nostr-sa → avatar → phone |
+| **C1**, **C2** | Alice's two computers. Each runs White Noise (WN) and its own km-bunker. "C1 → Phone" means WN → km-bunker → km-nostr-sa → avatar → phone |
 | **Phone** | KeyMaster. Holds the keys, signs, never gives out a private key |
 | **Relay** | Nostr relay(s) |
 | **Bob** | Another member of the chats |
 
 **The designs**
 - **a (device-bound):** each computer has its **own MLS key** from the phone (`device_id`) and is its **own member (leaf)** in each chat. This is how upstream White Noise already does multi-device.
-- **b (shared leaf):** both computers use the **same MLS key** and are **one leaf**. They must hold the same MLS state. **b1** = Rene's openmls commit `bbeaf6ec`; **b2** = upstream OpenMLS's unfinished `virtual-clients-draft`.
+- **b (shared leaf):** both computers use the **same MLS key** and are **one leaf**. They must hold the same MLS state. **b1** = the DWDC openmls fork's commit `bbeaf6ec`; **b2** = upstream OpenMLS's unfinished `virtual-clients-draft`.
 
 **Two MLS facts behind everything**
 1. Every member (leaf) must have a **different** signature key (RFC 9420 §7.3). OpenMLS and MDK refuse duplicates.
@@ -23,7 +23,7 @@ For the meeting with Rene, 16 Dec 2026, 9:00. Eni (with Claude). Based on `m2-de
 
 ## Scenario 1: Computer 2 logs in
 
-**Story:** Eni installs WN on a second computer and logs in with the same KeyMaster.
+**Story:** Alice installs WN on a second computer and logs in with the same KeyMaster.
 
 ```mermaid
 sequenceDiagram
@@ -37,10 +37,10 @@ sequenceDiagram
     C2->>Phone: mls_sign(key package with key B)
     C2->>Relay: publish key package in C2's own slot
     C2->>C1: pairing request (sealed, via relay)
-    Note over C1,C2: both screens show 7 emoji, Eni compares and approves
+    Note over C1,C2: both screens show 7 emoji, Alice compares and approves
     C1->>Phone: mls_sign(commit: add C2 to the hidden device group)
     C1->>Relay: commit + Welcome for C2
-    Note over C2: C2 is now a linked device of Eni
+    Note over C2: C2 is now a linked device of Alice
 ```
 
 ```mermaid
@@ -53,7 +53,7 @@ sequenceDiagram
     Note over C2: C2 has the key, but no chats. It needs C1's whole MLS state (secrets, ratchets) for every chat, and nothing sends it today
 ```
 
-**Today:** the phone ignores `device_id` (our test, log 70): C2 would get key A in design a too, and linking fails on the duplicate key. So **design a needs a phone change** first.
+**Today:** the phone ignores `device_id` (our phone test): C2 would get key A in design a too, and linking fails on the duplicate key. So **design a needs a phone change** first.
 
 ---
 
@@ -73,7 +73,7 @@ sequenceDiagram
     loop each chat with account-devices
         C1->>Phone: mls_sign(commit: add own device C2)
         C1->>Relay: commit to the chat
-        Relay-->>Bob: commit, Bob now sees Eni with 2 devices
+        Relay-->>Bob: commit, Bob now sees Alice with 2 devices
         C1->>C2: Welcome for that chat (inside the device group)
     end
     Note over C1,Bob: Older chats without account-devices need an admin to switch it on first
@@ -95,7 +95,7 @@ sequenceDiagram
 
 ---
 
-## Scenario 3: Bob invites Eni to a new chat
+## Scenario 3: Bob invites Alice to a new chat
 
 ```mermaid
 sequenceDiagram
@@ -105,7 +105,7 @@ sequenceDiagram
     participant C2
     participant Phone
     Note over Bob,Phone: Design a
-    Bob->>Relay: fetch Eni's key packages: one per device (key A, key B)
+    Bob->>Relay: fetch Alice's key packages: one per device (key A, key B)
     Bob->>Relay: one commit adding both + one Welcome each
     Relay-->>C1: Welcome for C1
     C1->>Phone: nip44_decrypt(gift wrap)
@@ -220,13 +220,13 @@ Invites, removals and key refreshes are exactly the commits that carry new path 
 
 ```mermaid
 sequenceDiagram
-    participant Eni
+    participant Alice
     participant Phone
     participant C1
     participant Relay
     participant Bob
-    Note over Eni,Bob: C2 was stolen
-    Eni->>Phone: detach C2's avatar, C2 can't sign any more
+    Note over Alice,Bob: C2 was stolen
+    Alice->>Phone: detach C2's avatar, C2 can't sign any more
     alt Design a
         C1->>Phone: mls_sign(remove C2 from device group and chats)
         C1->>Relay: remove commits
@@ -236,7 +236,7 @@ sequenceDiagram
         C1->>Relay: one commit per chat
         Note over C1: works in principle, no tool does it today
     end
-    Note over Eni,Bob: In all designs C2 keeps the history it already has
+    Note over Alice,Bob: In all designs C2 keeps the history it already has
 ```
 
 ---
@@ -254,7 +254,7 @@ sequenceDiagram
     Relay-->>C2: new messages, C2 reads them
     C1-xPhone: mls_sign(message), timeout after 10 s
     Note over C1: Send failed, no local key, no fallback (as in M1)
-    Note over C1,C2: Design a also has background signatures (hourly device heartbeats, device tags, adding siblings). They fail too and can open the breaker just before Eni sends
+    Note over C1,C2: Design a also has background signatures (hourly device heartbeats, device tags, adding siblings). They fail too and can open the breaker just before Alice sends
 ```
 
 ---
@@ -271,10 +271,10 @@ sequenceDiagram
     participant Bob
     Evil->>Evil: make its own MLS key X locally
     Evil->>Phone: sign_account_identity_proof(key X)
-    Phone-->>Evil: proof that key X belongs to Eni (no prompt)
+    Phone-->>Evil: proof that key X belongs to Alice (no prompt)
     Evil->>Relay: key package with key X
-    Note over Evil,Phone: Eni detaches the laptop on the phone
-    Bob->>Relay: invites Eni later, adds every device incl. key X
+    Note over Evil,Phone: Alice detaches the laptop on the phone
+    Bob->>Relay: invites Alice later, adds every device incl. key X
     Relay-->>Evil: Welcome, Evil reads new messages
     Note over Evil,Bob: until someone removes that device. Fix idea: the phone signs proofs only for keys it made itself
 ```
@@ -319,11 +319,11 @@ sequenceDiagram
 | 10 device_id | needs fix option 3 | not needed | needs fix option 3 |
 | Others see | two devices | one | one |
 
-**Our suggestion:** design a with fix option 3. **The main trade-off for Rene:** in a, other members see Eni with two devices; b hides that but loses messages on Nostr.
+**Our suggestion:** design a with fix option 3. **The main trade-off:** in a, other members see Alice with two devices; b hides that but loses messages on Nostr.
 
-## Questions for the meeting
+## Open questions
 
 1. a or b? Is it OK that others see two devices?
-2. Will you change KeyMaster to use `device_id`, and should the phone choose it per avatar (option 3)?
+2. Should KeyMaster change to use `device_id`, and should the phone choose it per avatar (option 3)?
 3. Should the phone sign identity proofs only for MLS keys it made itself (scenario 9)?
-4. For b1: did you plan how the two computers share MLS state (scenarios 2, 5, 6)?
+4. For b1: is there a plan for how the two computers share MLS state (scenarios 2, 5, 6)?

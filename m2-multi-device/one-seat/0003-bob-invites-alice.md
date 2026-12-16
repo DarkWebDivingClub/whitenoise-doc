@@ -2,12 +2,12 @@
 
 **Headline:** Bob creates a group (or has one) and adds Alice. Alice is logged in on D1 and D2 (0001).
 
-Rene's design: `whitenoise-doc/examples/group-creation-example-hdseed.md` steps 7-11 (RD), seen from Bob's side.
+The HD-seed design: `whitenoise-doc/examples/group-creation-example-hdseed.md` steps 7-11 (RD), seen from Bob's side.
 
 **Variants used from here on:**
 - **M1** = today's code.
-- **HD** = Rene's HD design: init keys and Alice's leaf keys come from the phone (0001).
-- **HD+F** = HD plus Rene's openmls flag `allow_own_message_decryption` (bbeaf6ec, `../m2-d1-reading.md` 5.2).
+- **HD** = the HD-seed design: init keys and Alice's leaf keys come from the phone (0001).
+- **HD+F** = HD plus the DWDC openmls fork's flag `allow_own_message_decryption` (bbeaf6ec, `../m2-d1-reading.md` 5.2).
 
 ## 1. One device
 
