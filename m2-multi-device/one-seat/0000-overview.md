@@ -13,6 +13,8 @@ Earlier design work is in `whitenoise-doc`. Most useful:
 
 None of them has a two-device diagram. That is what these files add.
 
+**New to MLS?** Read [`mls-nostr-basics.md`](mls-nostr-basics.md) first: what each message and key is for, and why.
+
 **Marks:** [code] read in source (paths from `../m2-d1-reading.md`). [RFC] RFC 9420. [analysis] follows from code or
 RFC, not tested. [open] not known yet.
 
