@@ -1,222 +1,250 @@
-# 0004 Alice sends a message from D1
+# 0004 Alice sends a message from device 1
 
-**Headline:** Alice types "Hello" on D1 and presses enter. What happens on Bob's side, and on D2?
+## 1. What this is
 
-**Status:** flows 1 and 2 describe today's code. Flows 3 and 4 use the openmls flag `allow_own_message_decryption`
-(commit bbeaf6ec in the DWDC openmls fork), which exists but isn't used by White Noise yet.
+Alice is in group G with Bob, in epoch N, on both devices (0003). She types "Hello" on device 1. This file shows what
+the MC builds and sends, which values come from the RS, and how device 2 brings its own state up to date from the
+same event.
 
-**Setup:** Alice is in group G with Bob, epoch N, on D1 and D2 (`0003`). Both devices have the same epoch-N secrets.
-Alice's sender ratchet is at generation g on both.
+This file describes how it **should** work: the HD-seed design plus own-message decryption (section 4). That second
+part exists in the DWDC OpenMLS fork but is not used by White Noise yet. Today's code is in section 5.
 
-## 1. What MLS and Nostr need, and why
+Terms used below: [`mls-nostr-basics.md`](mls-nostr-basics.md).
+**Marks:** [code] read in source. [RFC] RFC 9420. [analysis] follows from code or RFC, not tested. [open] not known yet.
 
-Terms: [`mls-nostr-basics.md`](mls-nostr-basics.md).
+## 2. Who is who
 
-Sending one message takes these steps. Each one has a reason:
+| Short | What |
+|---|---|
+| **RS1, RS2** | **Remote signer** on device 1 and 2: km-bunker, a NIP-46 remote signer. Holds no user keys: it forwards every call to KeyMaster on Alice's phone. Both reach the **same** KeyMaster |
+| **MC1, MC2** | **Marmot client** on device 1 and 2: White Noise (MDK + OpenMLS). Holds Alice's MLS state for group G |
+| **Relay** | Nostr relay(s) |
+| **Bob** | Bob's MC. His RS is not drawn |
+| **S** | Alice's MLS signature key (Ed25519), behind the RS (0001) |
+| **g** | the next generation in Alice's sender chain, the same on MC1 and MC2 at the start |
 
-| Step | What happens | Why | Spec |
-|---|---|---|---|
-| 1. Pick the key | Alice's next key in her chain: generation g | Every message gets its own key, so one leaked key exposes one message only | RFC 9420 §9, §9.1 |
-| 2. Sign | Ed25519 signature over the message content with Alice's signature key (on the phone) | Receivers know it really came from Alice's leaf, not from another member | §6.1 |
-| 3. Encrypt | AES-128-GCM with key g. The nonce is mixed with 4 random bytes (reuse guard). Sender leaf and generation are encrypted separately (sender data) | Only group members can read it, and outsiders can't see who sent it | §6.3.1, §6.3.2 |
-| 4. Move the chain | Alice's chain goes to g+1, key g is deleted | Key g is never used again (forward secrecy) | §9.2 |
-| 5. Outer layer | Encrypt again with the epoch's transport key (from the exporter secret), put in a kind-445 event, sign with a throwaway Nostr key | The relay sees only the group's `h` tag, not who sent it or what | §8.5, Marmot |
-| 6. Publish | Send the event to the relay | The relay keeps it and hands it to every member who asks for `h` = G | NIP-01 |
+As in 0001, every arrow is one of three kinds: **NIP-46** (MC → RS), **Nostr** (MC → Relay), **MLS** (local work in the
+MC).
 
-On the receiving side, a member does the steps in reverse: outer layer off, read the sender's leaf and generation,
-derive the same key g from **its own copy** of the sender's chain, decrypt, check the signature, delete key g (§6.3,
-§9.2). If messages arrive out of order, the receiver may keep skipped keys for a while (§15.3).
+## 3. One device: MC1 sends "Hello"
 
-**What one seat adds:** D2 is the same leaf as D1. For D2, this message comes from **its own leaf**. Normal MLS never
-expects that: a member doesn't receive its own messages. The flows below show what OpenMLS does with it.
-
-## 2. One device: D1 sends, Bob receives
+### 3.1 Sequence
 
 ```mermaid
 sequenceDiagram
-    autonumber
-    box D1
-        participant A1 as WN app
-        participant E1 as MDK engine
-        participant O1 as OpenMLS
-    end
-    participant KB as km-bunker + Phone
-    participant R as Relay
-    box Bob
-        participant EB as MDK engine
-        participant OB as OpenMLS
-    end
-
-    A1->>E1: send_message(account, G, payload) (runtime/mod.rs:3361)
-    Note over A1,E1: payload = MarmotAppEvent bytes: pubkey = alice, kind 9, "Hello"
-    E1->>E1: do_send_app_message: check payload sender == own identity (send.rs:1432, :1488)
-    E1->>O1: mls_group.create_message(provider, signer, payload) (send.rs:1535)
-    O1->>E1: signer.sign(content)
-    E1->>KB: mls_sign(mls_pubkey S, data)
-    KB-->>E1: Ed25519 signature
-    E1-->>O1: signature
-    O1->>O1: secret_tree: encryption secret for (Alice's leaf, generation g)
-    O1->>O1: AES-128-GCM encrypt content + signature, reuse_guard = random 4 bytes
-    O1->>O1: Alice's ratchet: g to g+1, key g deleted
-    Note over O1: state D1: epoch N, Alice gen g+1
-    O1-->>E1: MlsMessageOut (PrivateMessage)
-    E1->>E1: wrap_group_message: ChaCha20-Poly1305 with transport key(N), random nonce
-    E1->>E1: kind 445 event, h = G's transport id, signed with a throwaway key
-    E1->>E1: remember own message id (sent_message_ids)
-    E1->>R: publish kind 445
-    R-->>EB: kind 445 (h = G)
-    EB->>EB: peel_group_message: ChaCha20 decrypt with transport key(N)
-    EB->>OB: mls_group.process_message(provider, bytes)
-    OB->>OB: sender = Alice's leaf, generation g
-    OB->>OB: secret_tree: decryption secret for (Alice, g), AES-GCM decrypt
-    OB->>OB: verify Ed25519 signature with Alice's leaf signature key S
-    OB->>OB: Bob's copy of Alice's ratchet: past g, key g deleted
-    Note over OB: state Bob: epoch N, Alice gen g+1
-    OB-->>EB: ApplicationMessage(payload)
-    EB->>EB: check payload pubkey == Alice's credential
-    R-->>E1: the same kind 445 comes back
-    E1->>E1: id in sent_message_ids: Ignored(OwnEcho), skipped before MLS (ingest.rs:1248-1253)
+    participant RS1
+    participant MC1
+    participant Relay
+    participant Bob
+    Note over MC1,Bob: epoch N, Alice's chain at generation g
+    MC1->>MC1: MLS: inner app event {kind 9, pubkey alice_npub, "Hello"}
+    MC1->>MC1: MLS: content to sign = {G, epoch N, sender leaf 0, application, event bytes}
+    MC1->>RS1: NIP-46 mls_sign(content)
+    RS1-->>MC1: signature (Ed25519, S)
+    MC1->>MC1: MLS: key and nonce for (leaf 0, g) from the secret tree, 4 random bytes reuse guard
+    MC1->>MC1: MLS: AES-128-GCM encrypt content + signature, encrypt sender data {leaf 0, g, guard}
+    MC1->>MC1: MLS: chain g to g+1, key g deleted
+    MC1->>MC1: Nostr: ChaCha20-Poly1305 with the epoch N transport key, random nonce
+    MC1->>MC1: Nostr: kind 445 {h = G's transport id}, signed by a fresh throwaway key
+    MC1->>Relay: EVENT kind 445
+    Relay-->>MC1: OK
+    Relay-->>Bob: kind 445 (h = G)
+    Bob->>Bob: outer decrypt, sender data: leaf 0, g, key g from his copy of Alice's chain
+    Bob->>Bob: decrypt, verify signature with S (public, in Alice's leaf), delete key g
+    Note over Bob: shows "Hello" from Alice, Alice's chain at g+1
+    Relay-->>MC1: the same event comes back
+    MC1->>MC1: own event id: ignored before MLS (OwnEcho)
 ```
 
-## 3. Two devices, standard OpenMLS: D2 ignores it as its own echo
+### 3.2 The messages
 
-Standard = the upstream OpenMLS rev that MDK uses (6100df3f). The older DWDC fork (0.8.1 base) returns an error
-`ValidationError::CannotDecryptOwnMessage` here instead (`validation.rs:115`). Same result: D2 doesn't read it.
+**Inner app event** (MDK `MarmotAppEvent`, an unsigned Nostr event; the MC checks that its `pubkey` is the sender's
+own identity before sending [code: MDK `cgka-engine/src/message_processor/send.rs:1488`]):
 
-```mermaid
-sequenceDiagram
-    autonumber
-    box D1
-        participant E1 as MDK engine
-        participant O1 as OpenMLS
-    end
-    participant R as Relay
-    box D2
-        participant E2 as MDK engine
-        participant O2 as OpenMLS
-        participant A2 as WN app
-    end
+| Field | Value |
+|---|---|
+| `kind` | 9 (chat message) |
+| `pubkey` | alice_npub. Receivers check it against the MLS credential of the sending leaf |
+| `created_at` | send time. Also used as the outer event's `created_at` (below) |
+| `content` | "Hello" |
+| `sig` | none. The MLS signature by S covers it |
 
-    Note over O1,O2: both: epoch N, Alice gen g
-    E1->>R: kind 445, "Hello", Alice's leaf, generation g
-    Note over O1: state D1: Alice gen g+1
-    R-->>E2: kind 445 (h = G)
-    E2->>E2: id not in sent_message_ids: D2 didn't send it
-    E2->>E2: peel_group_message: ChaCha20 decrypt with transport key(N) OK
-    E2->>O2: mls_group.process_message(provider, bytes) (ingest.rs:1501)
-    O2->>O2: sender data: leaf = my own leaf
-    O2->>O2: own sender: return early, no decryption, ratchet untouched (validation.rs:173-200)
-    O2-->>E2: OwnPrivateMessage
-    E2->>E2: treated as OwnEcho, ignored (ingest.rs:1867-1869)
-    Note over O2: state D2: still Alice gen g
-    E2--xA2: nothing shown, no error
-    Note over O2: next send from D2 uses g again: clash (0006, 0009)
-```
+**MLS `PrivateMessage`** (RFC 9420 §6.3) [code: OpenMLS `create_message`, called at MDK `send.rs:1535`]:
 
-## 4. Two devices, with `allow_own_message_decryption`: D2 rebuilds
-
-```mermaid
-sequenceDiagram
-    autonumber
-    box D1
-        participant E1 as MDK engine
-        participant O1 as OpenMLS
-    end
-    participant R as Relay
-    box D2
-        participant E2 as MDK engine
-        participant O2 as OpenMLS
-        participant A2 as WN app
-    end
-
-    Note over O1,O2: both: epoch N, Alice gen g
-    E1->>R: kind 445, "Hello", Alice's leaf, generation g
-    Note over O1: state D1: Alice gen g+1
-    R-->>E2: kind 445 (h = G)
-    E2->>E2: event id not in my own list
-    E2->>E2: peel_group_message: ChaCha20 decrypt OK
-    E2->>O2: mls_group.process_message(provider, bytes)
-    O2->>O2: sender = my own leaf, flag on: allowed (validation.rs:112-116)
-    O2->>O2: key from my OWN encryption ratchet at g (secret_tree.rs:341-365)
-    O2->>O2: AES-GCM decrypt, verify signature with S
-    O2->>O2: own ratchet: g to g+1, key g deleted
-    Note over O2: state D2: Alice gen g+1, same as D1
-    O2-->>E2: ApplicationMessage(payload)
-    E2->>E2: sender pubkey == my own: mark "from my other device"
-    E2->>A2: show "Hello" as sent by me
-```
-
-## 5. Two devices, with the flag, a gap: D2 loses a message
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant E1 as D1 MDK engine
-    participant R as Relay
-    box D2
-        participant E2 as MDK engine
-        participant O2 as OpenMLS
-    end
-
-    Note over E1,O2: both: Alice gen g
-    E1->>R: "A" at generation g
-    E1->>R: "B" at generation g+1
-    R-->>E2: "B" arrives first
-    E2->>O2: process_message("B")
-    O2->>O2: own ratchet g to g+2, key g thrown away (secret_tree.rs:358-361)
-    O2-->>E2: "B" OK
-    R-->>E2: "A" arrives
-    E2->>O2: process_message("A")
-    O2-->>E2: error TooDistantInThePast (secret_tree.rs:349-351)
-    Note over E2: "A" lost on D2 only. Bob and D1 still have it
-```
-
-## 6. State after each flow
-
-| Flow | D1 | D2 | Bob | Same state? |
-|---|---|---|---|---|
-| 2 | Alice gen g+1 | n/a | Alice gen g+1 | ✅ |
-| 3 | Alice gen g+1 | Alice gen **g** | Alice gen g+1 | ❌ D2 behind |
-| 4 | Alice gen g+1 | Alice gen g+1 | Alice gen g+1 | ✅ |
-| 5 | Alice gen g+2 | Alice gen g+2, but "A" missing | Alice gen g+2 | ⚠️ counters match, history doesn't |
-
-D2 knows a message came from the other device because it sees its own leaf **and** an event id it didn't make. Bob
-can't tell.
-
-## 7. Order
-
-- Alice's generation is the order of her messages: g before g+1 on every device, whatever order the relay uses.
-- Flow 5 shows the limit: with bbeaf6ec the order must also be the **arrival** order, or messages are lost. Upstream
-  OpenMLS's `virtual-clients-draft` keeps skipped keys (`dual_use_ratchet.rs`), so "A" could still be read.
-- D1 could also wait for its own event to come back and handle it like D2 does. Then both devices run the same code for
-  every message. D1 already used key g, so it must not decrypt again: it only marks "g confirmed". [analysis]
-
-## 8. Result
-
-| Today | HD-seed design | HD-seed + flag |
+| Field | Value | Why |
 |---|---|---|
-| ❌ D2 can't read it | ❌ same | ✅ if messages arrive in order, ⚠️ a gap loses a message on D2 |
+| `group_id`, `epoch` | G, N | in clear: the receiver picks the right group and epoch |
+| `content_type` | application | |
+| `authenticated_data` | empty (MDK sets none) | |
+| `encrypted_sender_data` | {leaf 0, generation g, reuse guard}, encrypted with a key from the epoch's sender-data secret and a sample of the ciphertext (§6.3.2) | only members learn who sent it and which key to use |
+| `ciphertext` | AES-128-GCM over {app event, signature, padding} with the key for (leaf 0, g) (§6.3.1) | only members can read it |
 
-## 9. Test cases
+The signature covers the content **and** the group context, so a message can't be moved to another group or epoch
+(§6.1). MLS signs first, then encrypts.
 
-1. Flow 2: D1 sends 1 message, Bob reads it, D1 skips the echo.
-2. Flow 3: same with D2 on standard OpenMLS: expect `OwnPrivateMessage` → `OwnEcho`, nothing shown, D2's ratchet
-   still at g.
-3. Flow 4: same with the flag: D2 shows it, D2's next send uses g+1.
-4. Flow 5: D1 sends 5, relay delivers 3,1,2,5,4 to D2: count losses (expect some with bbeaf6ec, none with virtual clients).
-5. D1 sends while D2 is offline, D2 comes back: see `0010`.
+**Nostr kind 445 event** [code: MDK `transport-nostr-peeler/src/peeler.rs:151-214`]:
 
-**Code references** (checked 16 Dec 2026 against these exact commits):
+| Field | Value |
+|---|---|
+| `kind` | 445 |
+| `pubkey` | a fresh throwaway key, made for this one event and never used again (`peeler.rs:195`). The relay doesn't learn that Alice sent it |
+| `created_at` | the inner event's `created_at`, so sender and receivers store the same time (`peeler.rs:200-209`) |
+| `content` | base64(nonce ‖ ciphertext): ChaCha20-Poly1305 of the whole `PrivateMessage`, empty AAD |
+| tag `h` | hex of G's 32-byte transport id (not the MLS group id). The relay sends the event to everyone who asks for it |
+| `sig` | by the throwaway key |
+
+### 3.3 Which values come from where
+
+| Value | Comes from | Call |
+|---|---|---|
+| Signature over the content | **RS**, key S | `mls_sign` |
+| Message key and nonce for (leaf 0, g) | MC: secret tree of epoch N (§9). Both MCs have the same epoch secret, so the same chain | — |
+| Reuse guard (4 bytes) | MC, random | — |
+| Sender-data key | MC: sender-data secret of epoch N | — |
+| Transport key | MC: exporter secret of epoch N, label `marmot/group-event` (MDK `transport-nostr-peeler/src/lib.rs:57`) | — |
+| ChaCha20 nonce | MC, random | — |
+| Throwaway Nostr key | MC, random, discarded after signing | — |
+
+**One RS call per message.** The RS only signs. It never sees the message key, but it does see the plaintext: MLS
+signs before it encrypts, so the bytes `mls_sign` gets contain the app event with "Hello" [analysis].
+
+## 4. Device 2 updates its state
+
+MC2 gets the same event from the relay. For MC2 the sender is **its own leaf**. Normal MLS never expects that: a member
+does not receive its own messages. With own-message decryption turned on, MC2 reads it with its own copy of the chain.
+
+### 4.1 Sequence
+
+```mermaid
+sequenceDiagram
+    participant RS1
+    participant MC1
+    participant RS2
+    participant MC2
+    participant Relay
+    Note over MC1,MC2: both: epoch N, Alice's chain at g
+    MC1->>Relay: EVENT kind 445 "Hello" (section 3)
+    Note over MC1: chain at g+1
+    Relay-->>MC2: kind 445 (h = G)
+    MC2->>MC2: event id not in my sent list: from the other device
+    MC2->>MC2: Nostr: ChaCha20 decrypt with the epoch N transport key
+    MC2->>MC2: MLS: sender data: leaf 0 = my own leaf, generation g
+    MC2->>MC2: MLS: own-message decryption on: key g from my own chain
+    MC2->>MC2: MLS: AES-GCM decrypt, verify signature with S
+    MC2->>MC2: MLS: chain g to g+1, key g deleted
+    Note over MC2: chain at g+1, same as MC1
+    MC2->>MC2: app event pubkey = my own: show "Hello" as sent by me
+    Note over RS2: not called
+```
+
+### 4.2 The message
+
+The same kind 445 event as in 3.2, byte for byte. Nothing is added for MC2 and nothing is sent to it separately. MC2
+tells it apart from its own messages by the event id: MDK keeps the ids of events it published itself
+(`sent_message_ids`) [code: MDK `cgka-engine/src/message_processor/ingest.rs:1248-1253`].
+
+With the flag, OpenMLS accepts a message from its own leaf (DWDC fork `openmls/src/framing/validation.rs:112-116`) and
+takes the key from its own **encryption** chain instead of a receiving chain (fork `openmls/src/tree/secret_tree.rs:341-365`).
+
+### 4.3 How the values are restored
+
+| Value MC2 needs | How it gets it | RS? |
+|---|---|---|
+| Transport key of epoch N | from its own epoch N state | no |
+| Sender data (leaf, generation) | decrypts it with its own sender-data secret | no |
+| Message key for (leaf 0, g) | its own chain, the same as MC1's because both derive it from the same epoch secret | no |
+| Signature check | S is public, in Alice's leaf | no |
+| Chain position g+1 | moves its own chain, as MC1 did | no |
+
+**Nothing comes from the RS.** Everything follows from the shared epoch secret, which MC2 got when it joined
+(0003) and keeps up to date through commits (0007, 0008). That is why this scenario is easy once the epoch is shared,
+and why the commit scenarios are the hard ones.
+
+## 5. How it is today
+
+MDK uses upstream OpenMLS (6100df3f), without the flag. MC2 sees its own leaf, OpenMLS returns `OwnPrivateMessage`
+early, without decrypting and without moving the chain (OpenMLS `openmls/src/framing/validation.rs:173-200`). MDK
+treats it as its own echo and drops it silently (MDK `ingest.rs:1867-1869`).
+
+```mermaid
+sequenceDiagram
+    participant MC1
+    participant MC2
+    participant Relay
+    Note over MC1,MC2: both: Alice's chain at g
+    MC1->>Relay: EVENT kind 445 "Hello"
+    Relay-->>MC2: kind 445
+    MC2->>MC2: Nostr: outer decrypt OK
+    MC2->>MC2: MLS: sender = my own leaf: OwnPrivateMessage, not decrypted
+    MC2->>MC2: dropped as OwnEcho, no error
+    Note over MC2: "Hello" not shown, chain still at g
+    Note over MC2: next send from MC2 uses g again: clash (0009)
+```
+
+The older DWDC fork without the flag returns an error `CannotDecryptOwnMessage` instead (fork `validation.rs:115`).
+Same result.
+
+In M1 the question doesn't even come up yet: the two devices have different init keys, so they are two seats (0001
+section 5).
+
+| | Today (M1) | HD-seed + own-message decryption |
+|---|---|---|
+| MC2 shows "Hello" | ❌ dropped silently | ✅ |
+| MC2's chain | ❌ stays at g | ✅ g+1 |
+
+## 6. Order
+
+- **Alice's generation is the order of her messages.** g comes before g+1 on every device, whatever order the relay
+  uses. Bob and MC2 both sort by it.
+- **The limit: a gap loses a message on MC2.** With the fork's flag, if g+1 arrives before g, MC2 jumps its own chain
+  to g+2 and throws key g away. When g arrives, it fails with `TooDistantInThePast` (fork `secret_tree.rs:349-351`,
+  :358-361). Bob doesn't have this problem: receiving chains keep skipped keys for a while (§15.3). Upstream OpenMLS's
+  `virtual-clients-draft` keeps skipped keys for own messages too (`openmls/src/tree/dual_use_ratchet.rs`) [open: which
+  one to use].
+
+```mermaid
+sequenceDiagram
+    participant MC1
+    participant MC2
+    participant Relay
+    Note over MC1,MC2: both: Alice's chain at g
+    MC1->>Relay: "A" at g
+    MC1->>Relay: "B" at g+1
+    Relay-->>MC2: "B" arrives first
+    MC2->>MC2: MLS: own chain g to g+2, key g thrown away
+    Relay-->>MC2: "A" arrives
+    MC2->>MC2: MLS: TooDistantInThePast
+    Note over MC2: "A" lost on device 2 only. Bob and MC1 have it
+```
+
+- **Both devices send at once** with the same g: a clash, covered in 0009.
+
+## 7. Result
+
+| Today (M1) | HD-seed design | HD-seed + own-message decryption |
+|---|---|---|
+| ❌ MC2 can't read it | ❌ same | ✅ if events arrive in order, ⚠️ a gap loses a message on MC2 |
+
+## 8. Test cases
+
+1. MC1 sends 1 message: Bob reads it, MC1 skips its own echo.
+2. Same, MC2 on upstream OpenMLS: expect `OwnPrivateMessage` → `OwnEcho`, nothing shown, MC2's chain still at g.
+3. Same, MC2 with the flag: MC2 shows it as "sent by me", MC2's next send uses g+1.
+4. MC1 sends 5, relay delivers 3,1,2,5,4 to MC2: count the losses (expect some with the fork's flag, none with virtual
+   clients).
+5. Check what the RS sees: log the bytes of the `mls_sign` request for one message.
+6. MC1 sends while MC2 is offline, MC2 comes back: see 0010.
+
+## 9. Code references
+
+Checked 16 Dec 2026 against these commits:
 
 | File | Repo and commit | Path |
 |---|---|---|
-| `runtime/mod.rs` | [marmot-protocol/mdk](https://github.com/marmot-protocol/mdk) 4768ef1c | `crates/marmot-app/src/` |
-| `send.rs`, `ingest.rs` | same | `crates/cgka-engine/src/message_processor/` |
-| `peeler.rs` (`peel_group_message`, `wrap_group_message`) | same | `crates/traits/src/` |
-| `validation.rs` in flow 3 (`OwnPrivateMessage`) | [openmls/openmls](https://github.com/openmls/openmls) 6100df3f, the rev MDK pins | `openmls/src/framing/` |
+| `send.rs`, `ingest.rs` | [marmot-protocol/mdk](https://github.com/marmot-protocol/mdk) 4768ef1c | `crates/cgka-engine/src/message_processor/` |
+| `peeler.rs`, `lib.rs` | same | `crates/transport-nostr-peeler/src/` |
+| `validation.rs` in section 5 (`OwnPrivateMessage`) | [openmls/openmls](https://github.com/openmls/openmls) 6100df3f, the rev MDK pins | `openmls/src/framing/` |
 | `dual_use_ratchet.rs` | same, feature `virtual-clients-draft` | `openmls/src/tree/` |
-| `validation.rs` in flow 4, `secret_tree.rs` (`allow_own_message_decryption`) | [DarkWebDivingClub/openmls](https://github.com/DarkWebDivingClub/openmls) bbeaf6ec | `openmls/src/framing/`, `openmls/src/tree/` |
+| `validation.rs` in sections 4 and 5, `secret_tree.rs` (`allow_own_message_decryption`) | [DarkWebDivingClub/openmls](https://github.com/DarkWebDivingClub/openmls) bbeaf6ec | `openmls/src/framing/`, `openmls/src/tree/` |
 
-`mls_sign` and km-bunker: see [`../../signing-agent/signing-agent-api.md`](../../signing-agent/signing-agent-api.md).
-
-More detail: `../m2-d1-reading.md` sections 4.5, 5.2, 5.3 and 5.5.
+`mls_sign` and km-bunker: [`../../signing-agent/signing-agent-api.md`](../../signing-agent/signing-agent-api.md).
