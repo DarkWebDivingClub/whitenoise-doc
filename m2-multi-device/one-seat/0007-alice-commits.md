@@ -168,9 +168,8 @@ MC2 is out of this group for good, until it re-joins.
 
 | Fix | Idea | Main cost |
 |---|---|---|
-| **Self-sent path secret** ([0007-fix](0007-fix-self-path-secret.md)) | MC1 encrypts ps0 to a seat key held by KeyMaster and puts it in the commit's `authenticated_data`. MC2 opens it through its RS | OpenMLS patch on both sides, a Marmot spec change; every client sends the blob so one seat is not detectable |
+| **ps0 to the own seat** ([0007-fix](0007-fix-self-path-secret.md)) | Recommended: KeyMaster derives ps0 from a seat secret and the commit's public data, so MC2 asks its RS for the same value. Fallback: MC1 encrypts ps0 to a seat key in the commit's `authenticated_data` | New KeyMaster method and an OpenMLS patch (the sending hook exists). The commit stays standard MLS, so one seat is not detectable |
 | Commits without a path | RFC 9420 §12.4 allows a commit without a path if it has only `add`, `psk` or `reinit` proposals. Upstream OpenMLS accepts such an own commit (above). MDK always adds a path today: `add_members` sets `force_self_update` (MDK `group_lifecycle.rs:778`, OpenMLS `membership.rs:59`, :180); `add_members_without_update` exists (`membership.rs:145`) | Only for invites. Removes and key refreshes must have a path. An invite then gives no post-compromise security |
-| Path secret derived on KeyMaster | ps0 from (seat, group, epoch), so MC2 can ask for the same one | ps0 no longer random: anyone with the seed can compute every one. Both devices committing on one epoch get the same ps0 |
 | Welcome to the own seat | after each commit, MC1 also sends a Welcome for N+1 to Alice's own key (as in 0002, fix 1) | Welcome for an existing leaf needs an OpenMLS patch; one extra event per commit |
 | `virtual-clients-draft` (upstream OpenMLS, IETF draft) | siblings derive the path from a shared hidden "emulation group"; an encrypted `DerivationInfo` in the new leaf tells siblings how (OpenMLS `components/vc_derivation_info.rs:400-419`) | A second MLS group between the devices; draft status (temporary component id `0x667A`, `vc_derivation_info.rs:37`); off in MDK |
 
@@ -179,7 +178,7 @@ MC2 is out of this group for good, until it re-joins.
 The same as section 4, plus L' is random on MC1. In today's code MC2 is not in the same seat in the first place
 (0001, 0003), so the question doesn't come up yet.
 
-| | Today (M1) | HD-seed design | HD-seed + self-sent path secret |
+| | Today (M1) | HD-seed design | HD-seed + ps0 from KeyMaster |
 |---|---|---|---|
 | MC2 follows Alice's commit | ❌ | ❌ | ✅ [analysis] |
 

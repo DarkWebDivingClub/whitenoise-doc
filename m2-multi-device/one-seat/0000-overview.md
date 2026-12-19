@@ -98,7 +98,7 @@ seat's own messages, with own-message decryption, if they arrive without gaps.
 
 | Problem | Scenarios | Most promising fix (analysis, untested) |
 |---|---|---|
-| Own commits | 0007 | Self-sent path secret in `authenticated_data`, sent by every client ([0007-fix](0007-fix-self-path-secret.md)); commits without a path for invites |
+| Own commits | 0007 | ps0 derived on KeyMaster, so device 2 computes the same path ([0007-fix](0007-fix-self-path-secret.md)); fallback: ps0 in `authenticated_data`; commits without a path for invites |
 | Group created on one device | 0002 | A Welcome to the own seat, or group secrets from KeyMaster |
 | Both devices send at once | 0006, 0009 | Split generations (device 1 even, device 2 odd), plus fetch-before-send |
 
