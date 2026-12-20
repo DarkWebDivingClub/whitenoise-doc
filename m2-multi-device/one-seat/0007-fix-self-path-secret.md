@@ -132,7 +132,7 @@ bits of `h` in the path keep that collision-resistant.
 | Different proposals | different ps0 |
 | The same proposals (retry, or both devices) | the same ps0 and L', harmless. The commits are not byte-identical (HPKE uses a fresh ephemeral key each time) |
 
-No counter is needed, and KeyMaster keeps no state for this except g.
+No counter is needed, and KeyMaster keeps no state for this except g (and the init index for role 1).
 
 ### 4.3 The keys on KeyVault
 
@@ -152,8 +152,9 @@ All MLS keys live on Alice's 1242 tree (MLS's KeyVault protocol number; Nostr is
   full depth, so nothing above a single ps0 can leave the vault.
 - **Hardened** (`'`) on every level: a leaked ps0 reveals nothing about its parent or siblings.
 - **Init keys:** KeyMaster records the issued index per identity and never issues one twice.
-- **Limits** for White Noise: g and the init index below 2²⁴; cipher suites with SHA-256 only (0x0001–0x0003; Marmot
-  uses 0x0001). KeyMaster refuses other suites.
+- **Limits** for White Noise: g and the init index below 2²⁴; cipher suites with SHA-256 and X25519 only (0x0001,
+  0x0003; Marmot uses 0x0001). KeyMaster refuses other suites, and a `group_context` whose cipher suite differs
+  from `suite`. 0x0002 (P-256) would need the NIST P-256 root at the same paths [open].
 
 **Roles 1, 2 and 3 need no syncing between the devices.** Role 1 is a counter on KeyMaster. Roles 2 and 3 have no
 counter: their indices come from the commit.
@@ -166,7 +167,7 @@ counter: their indices come from the commit.
 | 13 | `mls_leaf_decap(mls_pubkey, generation, commit_hash, enc)` | the DHKEM `shared_secret` for a ciphertext sent to L' |
 
 KeyMaster computes `h` itself, parses `group_context` and checks that its `cipher_suite` equals `suite`. For method
-13 the vault does the X25519 DH with L'; ExtractAndExpand runs on KeyMaster. **L' private never leaves KeyMaster**,
+13 the vault does the X25519 DH with L'; ExtractAndExpand runs on KeyMaster. **L' private never leaves the vault**,
 like the init keys (no MLS private keys in the White Noise process).
 
 **In MDK** this fits the existing vault crypto provider (MDK `cgka-engine/src/vault_crypto.rs`) [code]: leaf keys are
@@ -358,7 +359,7 @@ ever lock it out.
 - **Per account, not per group:** `GroupContext[N]` already separates groups. One lock-out raises g for every group.
 - **g lives in KeyMaster's identity metadata.** Both devices talk to the same KeyMaster, which is the single source of
   truth; method 12 returns the current g.
-- **L' private stays on KeyMaster** (method 13).
+- **L' private stays in the vault** (method 13).
 
 **Open:**
 
